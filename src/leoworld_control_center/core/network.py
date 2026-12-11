@@ -158,6 +158,54 @@ def assess_remote_reachability(
     )
 
 
+def parse_tailscale_serve_json(output: str) -> tuple[bool | None, str]:
+    """Parse `tailscale serve status --json` without modifying Serve config."""
+    stripped = output.strip()
+    if not stripped:
+        return False, "Not configured"
+    try:
+        payload = json.loads(stripped)
+    except ValueError:
+        return None, "Unavailable"
+    if not isinstance(payload, dict) or not payload:
+        return False, "Not configured"
+    tcp = payload.get("TCP")
+    web = payload.get("Web")
+    has_tcp = isinstance(tcp, dict) and bool(tcp)
+    has_web = isinstance(web, dict) and bool(web)
+    if has_tcp or has_web:
+        parts = []
+        if has_tcp:
+            ports = ", ".join(str(k) for k in tcp.keys())
+            parts.append(f"TCP ({ports})")
+        if has_web:
+            parts.append("Web")
+        return True, f"Active: {', '.join(parts)}"
+    return False, "Not configured"
+
+
+def parse_firewalld_zones(output: str) -> tuple[str, str]:
+    """Parse `firewall-cmd --get-active-zones` into (state, zone_summary)."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if not lines:
+        return "inactive", "No active zones"
+    zones: list[str] = []
+    current_zone = ""
+    for line in lines:
+        if line.startswith("interfaces:") or line.startswith("sources:"):
+            if current_zone:
+                detail = line.split(":", 1)[1].strip()
+                zones.append(f"{current_zone} ({detail})" if detail else current_zone)
+                current_zone = ""
+        else:
+            if current_zone:
+                zones.append(current_zone)
+            current_zone = line
+    if current_zone:
+        zones.append(current_zone)
+    return "running", ", ".join(zones) if zones else "Active"
+
+
 class NetworkService(QObject):
     """Read-only Tailscale and local Minecraft listener diagnostics."""
 
@@ -181,8 +229,10 @@ class NetworkService(QObject):
             "version": None,
             "status": None,
             "ss": None,
+            "serve": None,
+            "fw": None,
         }
-        remaining = 3
+        remaining = 5
 
         def maybe_finish() -> None:
             nonlocal remaining
@@ -194,6 +244,8 @@ class NetworkService(QObject):
             ver_res = pending["version"]
             status_res = pending["status"]
             ss_res = pending["ss"]
+            serve_res = pending["serve"]
+            fw_res = pending["fw"]
 
             installed = bool(ver_res and ver_res.succeeded)
             version_str = (
@@ -219,6 +271,25 @@ class NetworkService(QObject):
             bind_addrs: tuple[str, ...] = ()
             if ss_res and ss_res.succeeded:
                 listening, bind_addrs = parse_ss_listening(ss_res.stdout)
+
+            serve_configured: bool | None = None
+            serve_summary = "Unavailable"
+            if installed and running and serve_res and serve_res.succeeded:
+                serve_configured, serve_summary = parse_tailscale_serve_json(
+                    serve_res.stdout
+                )
+            elif not installed:
+                serve_summary = "Tailscale not installed"
+            elif not running:
+                serve_summary = "Tailscale not running"
+
+            fw_state = "unavailable"
+            fw_summary = "Unavailable"
+            if fw_res and fw_res.succeeded:
+                fw_state, fw_summary = parse_firewalld_zones(fw_res.stdout)
+            elif fw_res and "not running" in fw_res.stderr.lower():
+                fw_state = "inactive"
+                fw_summary = "firewalld not running"
 
             errors = []
             if ver_res and not ver_res.succeeded:
@@ -258,27 +329,27 @@ class NetworkService(QObject):
                 server_port=MINECRAFT_PORT,
                 remote_tailscale_reachable=remote_reachable,
                 reachability_summary=reachability_summary,
+                tailscale_serve_configured=serve_configured,
+                tailscale_serve_summary=serve_summary,
+                firewall_state=fw_state,
+                firewall_zone_summary=fw_summary,
                 error=" · ".join(e for e in errors if e),
             )
             self.network_received.emit(network_status)
 
-        def on_ver(res: CommandResult) -> None:
-            pending["version"] = res
-            maybe_finish()
+        def on_result(key: str):
+            def handler(res: CommandResult) -> None:
+                pending[key] = res
+                maybe_finish()
+            return handler
 
-        def on_status(res: CommandResult) -> None:
-            pending["status"] = res
-            maybe_finish()
-
-        def on_ss(res: CommandResult) -> None:
-            pending["ss"] = res
-            maybe_finish()
-
-        self._runner.run("tailscale", ["version"], on_ver)
-        self._runner.run("tailscale", ["status", "--json"], on_status)
+        self._runner.run("tailscale", ["version"], on_result("version"))
+        self._runner.run("tailscale", ["status", "--json"], on_result("status"))
         self._runner.run(
-            "ss", ["-H", "-ltn", f"sport = :{MINECRAFT_PORT}"], on_ss
+            "ss", ["-H", "-ltn", f"sport = :{MINECRAFT_PORT}"], on_result("ss")
         )
+        self._runner.run("tailscale", ["serve", "status", "--json"], on_result("serve"))
+        self._runner.run("firewall-cmd", ["--get-active-zones"], on_result("fw"))
         return True
 
     def cleanup(self) -> None:

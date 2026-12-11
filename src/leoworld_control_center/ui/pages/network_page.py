@@ -68,6 +68,8 @@ class NetworkPage(BasePage):
         self.mc_kv.add_row("listening", "Local Listener")
         self.mc_kv.add_row("bind", "Bind Addresses")
         self.mc_kv.add_row("remote", "Remote Tailscale Access")
+        self.mc_kv.add_row("serve", "Tailscale Serve")
+        self.mc_kv.add_row("firewall", "Firewalld Active Zones")
         self.mc_kv.add_row("exposure", "Public Exposure", "Disabled (no Funnel / no public listen)")
         self.mc_kv.add_row("note", "Diagnostic Notes")
         self.mc_card.body_layout.addWidget(self.mc_kv)
@@ -144,6 +146,16 @@ class NetworkPage(BasePage):
                 )
             ),
         )
+        self.mc_kv.set_value(
+            "serve",
+            net.tailscale_serve_summary or "Not configured",
+        )
+        fw_text = (
+            net.firewall_zone_summary
+            if net.firewall_zone_summary and net.firewall_zone_summary != "Unavailable"
+            else net.firewall_state
+        )
+        self.mc_kv.set_value("firewall", fw_text or "Unavailable")
         self.mc_kv.set_value("note", net.error or "No issues reported")
 
         self.peers_table.setRowCount(len(net.peers))

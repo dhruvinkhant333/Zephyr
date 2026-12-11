@@ -91,25 +91,23 @@ class MetricTile(QFrame):
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(4)
 
-        self.title_label = QLabel(title)
+        self.title_label = QLabel(title, self)
         self.title_label.setObjectName("cardHeading")
 
-        self.value_label = QLabel(value)
+        self.value_label = QLabel(value, self)
         self.value_label.setObjectName("metricSmall")
         self.value_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
-        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label = QLabel(subtitle, self)
         self.subtitle_label.setObjectName("muted")
         self.subtitle_label.setWordWrap(True)
 
         layout.addWidget(self.title_label)
         layout.addWidget(self.value_label)
-        if subtitle:
-            layout.addWidget(self.subtitle_label)
-        else:
-            self.subtitle_label.hide()
+        layout.addWidget(self.subtitle_label)
+        self.subtitle_label.setVisible(bool(subtitle))
 
     def set_value(self, value: str, subtitle: str | None = None) -> None:
         self.value_label.setText(value)

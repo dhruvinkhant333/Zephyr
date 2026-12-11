@@ -187,6 +187,11 @@ class SystemdClient(QObject):
             "--property=ActiveEnterTimestamp",
             "--property=InactiveEnterTimestamp",
             "--property=Description",
+            "--property=MemoryCurrent",
+            "--property=MemoryPeak",
+            "--property=CPUUsageNSec",
+            "--property=TasksCurrent",
+            "--property=NRestarts",
         ]
 
         def complete(code, status, stdout, stderr):

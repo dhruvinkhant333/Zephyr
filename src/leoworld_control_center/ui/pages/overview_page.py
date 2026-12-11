@@ -21,11 +21,16 @@ from leoworld_control_center.models.backup_status import (
     BackupTimerStatus,
 )
 from leoworld_control_center.models.diagnostics import NetworkStatus, StorageStatus
-from leoworld_control_center.models.server_status import ServerStatus
+from leoworld_control_center.models.server_status import (
+    ServerProcessHealth,
+    ServerStatus,
+    format_duration_seconds,
+)
 from leoworld_control_center.ui.components import (
     Card,
     InfoBanner,
     KeyValueGrid,
+    MetricTile,
     StatusBadge,
 )
 from leoworld_control_center.ui.pages.base import BasePage
@@ -63,6 +68,18 @@ class OverviewPage(BasePage):
         self.server_kv.add_row("endpoint", "Local Bind", "127.0.0.1:25565 (max 5 players)")
         self.server_kv.add_row("auth", "Player Auth (online-mode)", "Checking...")
         self.server_card.body_layout.addWidget(self.server_kv)
+
+        health_strip = QGridLayout()
+        health_strip.setSpacing(10)
+        self.uptime_tile = MetricTile("UPTIME", "—")
+        self.memory_tile = MetricTile("MEMORY", "—")
+        self.cpu_tile = MetricTile("CPU / THREADS", "—")
+        self.players_tile = MetricTile("PLAYERS", "—")
+        health_strip.addWidget(self.uptime_tile, 0, 0)
+        health_strip.addWidget(self.memory_tile, 0, 1)
+        health_strip.addWidget(self.cpu_tile, 0, 2)
+        health_strip.addWidget(self.players_tile, 0, 3)
+        self.server_card.body_layout.addLayout(health_strip)
 
         self.auth_banner = InfoBanner("", "warning")
         self.auth_banner.hide()
@@ -175,6 +192,47 @@ class OverviewPage(BasePage):
         self.server_kv.set_value("unit", status.unit_name)
         self.server_kv.set_value("pid", status.display_pid)
         self.server_kv.set_value("started", status.display_started)
+        if status.memory_current_bytes is not None:
+            self.memory_tile.set_value(format_bytes(status.memory_current_bytes))
+        elif not status.is_active:
+            self.memory_tile.set_value("Inactive")
+
+    def update_server_health(self, health: ServerProcessHealth) -> None:
+        if health.uptime_seconds is not None:
+            self.uptime_tile.set_value(
+                format_duration_seconds(health.uptime_seconds)
+            )
+        else:
+            self.uptime_tile.set_value("Unavailable")
+
+        if health.rss_bytes is not None:
+            pct = (
+                f"{health.mem_percent:.1f}% RSS"
+                if health.mem_percent is not None
+                else "RSS"
+            )
+            self.memory_tile.set_value(format_bytes(health.rss_bytes), pct)
+
+        if health.cpu_percent is not None:
+            threads = (
+                f"{health.threads} threads"
+                if health.threads is not None
+                else ""
+            )
+            self.cpu_tile.set_value(f"{health.cpu_percent:.1f}%", threads)
+        else:
+            self.cpu_tile.set_value("Unavailable", "")
+
+        if health.slp_available and health.players_online is not None:
+            max_p = health.players_max if health.players_max is not None else "?"
+            self.players_tile.set_value(
+                f"{health.players_online} / {max_p}",
+                health.slp_version or "Verified SLP",
+            )
+        elif health.slp_available is False:
+            self.players_tile.set_value("Unavailable", health.slp_note or "Offline")
+        else:
+            self.players_tile.set_value("Unavailable", health.slp_note or "")
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
         if not config.exists:

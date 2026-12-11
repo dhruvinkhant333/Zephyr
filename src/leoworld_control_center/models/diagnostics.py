@@ -60,4 +60,8 @@ class NetworkStatus:
     server_port: int = 25565
     remote_tailscale_reachable: bool | None = None
     reachability_summary: str = ""
+    tailscale_serve_configured: bool | None = None
+    tailscale_serve_summary: str = "Not configured"
+    firewall_state: str = "unavailable"
+    firewall_zone_summary: str = ""
     error: str = ""

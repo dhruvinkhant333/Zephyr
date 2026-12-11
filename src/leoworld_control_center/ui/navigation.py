@@ -49,7 +49,7 @@ class SidebarNav(QFrame):
         self._button_group.setExclusive(True)
         self._buttons: dict[str, QPushButton] = {}
 
-        for key, label, description in NAV_ITEMS:
+        for index, (key, label, description) in enumerate(NAV_ITEMS, start=1):
             btn = QPushButton(label)
             btn.setObjectName("navButton")
             btn.setCheckable(True)
@@ -57,7 +57,7 @@ class SidebarNav(QFrame):
             btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             btn.setAccessibleName(label)
             btn.setAccessibleDescription(description)
-            btn.setToolTip(description)
+            btn.setToolTip(f"{description} (Alt+{index})")
             btn.clicked.connect(lambda _checked=False, k=key: self._on_clicked(k))
 
             self._button_group.addButton(btn)

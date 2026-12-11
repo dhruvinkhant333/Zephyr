@@ -85,6 +85,32 @@ class BackupEntry:
 
 
 @dataclass(frozen=True)
+class BackupRunRecord:
+    """Summary of a single leoworld-backup.service execution from journalctl."""
+
+    timestamp: str
+    status: str
+    summary: str
+    reported_size: str = ""
+
+
+@dataclass(frozen=True)
+class BackupHealthSummary:
+    """Computed read-only health and storage trend diagnostics for backups."""
+
+    health_state: str = "Unknown"
+    summary_text: str = ""
+    daily_count: int = 0
+    weekly_count: int = 0
+    manual_count: int = 0
+    newest_timestamp: str = "—"
+    oldest_timestamp: str = "—"
+    latest_size_bytes: int | None = None
+    average_size_bytes: int | None = None
+    size_trend_text: str = "—"
+
+
+@dataclass(frozen=True)
 class BackupInventory:
     """Complete read-only backup directory inventory and capacity summary."""
 
@@ -96,4 +122,6 @@ class BackupInventory:
     total_size_bytes: int | None = None
     available_bytes: int | None = None
     filesystem_total_bytes: int | None = None
+    recent_runs: tuple[BackupRunRecord, ...] = field(default_factory=tuple)
+    health: BackupHealthSummary | None = None
     error: str = ""

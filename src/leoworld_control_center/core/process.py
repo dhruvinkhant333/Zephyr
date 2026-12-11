@@ -12,6 +12,8 @@ ALLOWED_EXECUTABLES = frozenset({
     "btrfs",
     "tailscale",
     "ss",
+    "ps",
+    "firewall-cmd",
 })
 
 DEFAULT_COMMAND_TIMEOUT_MS = 15000

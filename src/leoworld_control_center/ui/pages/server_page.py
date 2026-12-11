@@ -1,15 +1,21 @@
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton
 
+from leoworld_control_center.core.process import format_bytes
 from leoworld_control_center.core.server_config import (
     OFFLINE_MODE_WARNING,
     ServerConfigInfo,
 )
-from leoworld_control_center.models.server_status import ServerStatus
+from leoworld_control_center.models.server_status import (
+    ServerProcessHealth,
+    ServerStatus,
+    format_duration_seconds,
+)
 from leoworld_control_center.ui.components import (
     Card,
     InfoBanner,
     KeyValueGrid,
+    MetricTile,
     StatusBadge,
 )
 from leoworld_control_center.ui.pages.base import BasePage
@@ -77,8 +83,31 @@ class ServerPage(BasePage):
         self.details_kv.add_row("started", "ActiveEnterTimestamp")
         self.details_kv.add_row("stopped", "InactiveEnterTimestamp")
         self.details_kv.add_row("exit", "Exit Status / Result")
+        self.details_kv.add_row("restarts", "Service Restarts (NRestarts)")
         self.details_card.body_layout.addWidget(self.details_kv)
         self.page_layout.addWidget(self.details_card)
+
+        self.health_badge = StatusBadge("Checking", "neutral")
+        self.health_card = Card("PROCESS & RUNTIME HEALTH", accessory=self.health_badge)
+        health_tiles = QGridLayout()
+        health_tiles.setSpacing(10)
+        self.uptime_tile = MetricTile("UPTIME", "—")
+        self.mem_tile = MetricTile("MEMORY (CURRENT / PEAK)", "—")
+        self.cpu_tile = MetricTile("CPU / THREADS", "—")
+        self.players_tile = MetricTile("PLAYERS (LOCAL SLP)", "—")
+        health_tiles.addWidget(self.uptime_tile, 0, 0)
+        health_tiles.addWidget(self.mem_tile, 0, 1)
+        health_tiles.addWidget(self.cpu_tile, 0, 2)
+        health_tiles.addWidget(self.players_tile, 0, 3)
+        self.health_card.body_layout.addLayout(health_tiles)
+
+        self.health_kv = KeyValueGrid()
+        self.health_kv.add_row("proc", "Main Process Verification")
+        self.health_kv.add_row("cgroup_mem", "Cgroup Memory (Current / Peak)")
+        self.health_kv.add_row("cpu_time", "Cumulative CPU Time")
+        self.health_kv.add_row("players_note", "Player Query Status")
+        self.health_card.body_layout.addWidget(self.health_kv)
+        self.page_layout.addWidget(self.health_card)
 
         self.safety_card = Card("MANAGED INFRASTRUCTURE & SAFETY")
         self.auth_banner = InfoBanner("", "warning")
@@ -133,6 +162,63 @@ class ServerPage(BasePage):
         self.details_kv.set_value("started", status.display_started)
         self.details_kv.set_value("stopped", status.display_stopped)
         self.details_kv.set_value("exit", status.display_exit_status)
+        self.details_kv.set_value(
+            "restarts",
+            str(status.n_restarts) if status.n_restarts is not None else "—",
+        )
+        cur_mem = format_bytes(status.memory_current_bytes)
+        peak_mem = format_bytes(status.memory_peak_bytes)
+        self.health_kv.set_value("cgroup_mem", f"{cur_mem} / {peak_mem}")
+        if status.cpu_time_seconds is not None:
+            self.health_kv.set_value(
+                "cpu_time", format_duration_seconds(status.cpu_time_seconds)
+            )
+        else:
+            self.health_kv.set_value("cpu_time", "Unavailable")
+
+    def update_server_health(self, health: ServerProcessHealth) -> None:
+        if health.is_java and health.pid:
+            self.health_badge.set_state("Java Healthy", "success")
+            self.health_kv.set_value(
+                "proc",
+                f"Verified `{health.process_name}` (PID {health.pid}, state {health.proc_state})",
+            )
+        elif health.pid:
+            self.health_badge.set_state("Running", "info")
+            self.health_kv.set_value(
+                "proc",
+                f"{health.process_name or 'process'} (PID {health.pid})",
+            )
+        else:
+            self.health_badge.set_state("Inactive", "neutral")
+            self.health_kv.set_value("proc", "No active server process")
+
+        self.uptime_tile.set_value(format_duration_seconds(health.uptime_seconds))
+        if health.rss_bytes is not None:
+            pct = (
+                f"{health.mem_percent:.1f}% system RAM"
+                if health.mem_percent is not None
+                else ""
+            )
+            self.mem_tile.set_value(format_bytes(health.rss_bytes), pct)
+        else:
+            self.mem_tile.set_value("Unavailable", "")
+
+        if health.cpu_percent is not None:
+            thr = f"{health.threads} threads" if health.threads is not None else ""
+            self.cpu_tile.set_value(f"{health.cpu_percent:.1f}%", thr)
+        else:
+            self.cpu_tile.set_value("Unavailable", "")
+
+        if health.slp_available and health.players_online is not None:
+            max_p = health.players_max if health.players_max is not None else "?"
+            self.players_tile.set_value(
+                f"{health.players_online} / {max_p}",
+                f"v{health.slp_version}" if health.slp_version else "Verified",
+            )
+        else:
+            self.players_tile.set_value("Unavailable", "")
+        self.health_kv.set_value("players_note", health.slp_note or "Unavailable")
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
         self.safety_kv.set_value("server_dir", config.server_dir)

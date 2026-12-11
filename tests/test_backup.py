@@ -4,12 +4,15 @@ from PySide6.QtWidgets import QApplication
 
 from leoworld_control_center.core.backup import (
     BackupService,
+    compute_backup_health,
     discover_backup_entries,
+    parse_backup_journal,
     parse_backup_timestamp,
     parse_du_output,
 )
 from leoworld_control_center.core.process import AsyncCommandRunner, format_bytes
 from leoworld_control_center.models.backup_status import (
+    BackupEntry,
     BackupInventory,
     BackupServiceStatus,
     BackupTimerStatus,
@@ -175,3 +178,47 @@ def test_format_bytes():
     assert format_bytes(512) == "512 B"
     assert format_bytes(1024) == "1.00 KiB"
     assert format_bytes(1024 ** 3) == "1.00 GiB"
+
+
+def test_parse_backup_journal_and_compute_health():
+    journal = (
+        "2026-12-11T15:45:22+05:30 paladin systemd[2150]: Starting leoworld-backup.service - Create verified LeoWorld backup...\n"
+        "2026-12-11T15:45:23+05:30 paladin leoworld-backup[93917]: ===== BACKUP SUCCESS =====\n"
+        "2026-12-11T15:45:23+05:30 paladin leoworld-backup[93956]: 2.3G        /home/Leo/Minecraft-Server-Backups/automated/daily/20261211-154523/server\n"
+        "2026-12-11T15:45:23+05:30 paladin systemd[2150]: Finished leoworld-backup.service - Create verified LeoWorld backup.\n"
+    )
+    runs = parse_backup_journal(journal)
+    assert len(runs) == 1
+    assert runs[0].status == "Success"
+    assert runs[0].reported_size == "2.3G"
+
+    entries = [
+        BackupEntry(
+            name="20261211-154523",
+            category="Daily",
+            path="/tmp/d2",
+            timestamp_display="2026-12-11 15:45:23",
+            sort_timestamp=200.0,
+            size_bytes=2200,
+            has_world_level=True,
+        ),
+        BackupEntry(
+            name="20261211-154228",
+            category="Daily",
+            path="/tmp/d1",
+            timestamp_display="2026-12-11 15:42:28",
+            sort_timestamp=100.0,
+            size_bytes=2000,
+            has_world_level=True,
+        ),
+    ]
+    healthy = compute_backup_health(entries, True, 50 * 1024 ** 3, runs)
+    assert healthy.health_state == "Healthy"
+    assert healthy.daily_count == 2
+    assert healthy.average_size_bytes == 2100
+    assert "+10.0%" in healthy.size_trend_text
+
+    low_disk = compute_backup_health(entries, False, 1 * 1024 ** 3, runs)
+    assert low_disk.health_state == "Attention Needed"
+    assert "script missing" in low_disk.summary_text.lower()
+    assert "low free disk space" in low_disk.summary_text.lower()

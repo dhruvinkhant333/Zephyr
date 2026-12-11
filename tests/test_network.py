@@ -1,6 +1,8 @@
 from leoworld_control_center.core.network import (
     assess_remote_reachability,
+    parse_firewalld_zones,
     parse_ss_listening,
+    parse_tailscale_serve_json,
     parse_tailscale_status_json,
     parse_tailscale_version,
 )
@@ -108,3 +110,17 @@ def test_assess_remote_reachability_distinguishes_loopback_from_tailnet():
         tailscale_running=True,
     )
     assert reachable_off is False
+
+
+def test_parse_tailscale_serve_and_firewalld_zones():
+    assert parse_tailscale_serve_json("{}") == (False, "Not configured")
+    assert parse_tailscale_serve_json("") == (False, "Not configured")
+    active, desc = parse_tailscale_serve_json('{"TCP": {"25565": {}}}')
+    assert active is True
+    assert "25565" in desc
+
+    state, zones = parse_firewalld_zones(
+        "FedoraWorkstation\n  interfaces: wlp0s20f3\n"
+    )
+    assert state == "running"
+    assert "FedoraWorkstation (wlp0s20f3)" in zones

@@ -7,7 +7,9 @@ from leoworld_control_center.core.server_config import (
     ServerConfigInfo,
     read_server_config,
 )
+from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
 from leoworld_control_center.core.settings import SettingsManager
+from leoworld_control_center.core.single_instance import SingleInstanceGuard
 from leoworld_control_center.core.storage import StorageService
 from leoworld_control_center.core.systemd import SystemdClient
 
@@ -18,7 +20,9 @@ __all__ = [
     "NetworkService",
     "OFFLINE_MODE_WARNING",
     "ServerConfigInfo",
+    "ServerDiagnosticsService",
     "SettingsManager",
+    "SingleInstanceGuard",
     "StorageService",
     "SystemdClient",
     "format_bytes",

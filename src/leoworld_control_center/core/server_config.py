@@ -20,6 +20,8 @@ ALLOWED_PROPERTY_KEYS = frozenset({
     "simulation-distance",
     "white-list",
     "enforce-whitelist",
+    "enable-status",
+    "enable-query",
 })
 
 
@@ -49,6 +51,8 @@ class ServerConfigInfo:
     simulation_distance: str = ""
     whitelist: bool | None = None
     enforce_whitelist: bool | None = None
+    enable_status: bool | None = None
+    enable_query: bool | None = None
 
 
 def parse_server_properties(text: str) -> dict[str, str]:
@@ -98,4 +102,6 @@ def read_server_config(server_dir: Path | None = None) -> ServerConfigInfo:
         simulation_distance=parsed.get("simulation-distance", ""),
         whitelist=_parse_bool(parsed.get("white-list")),
         enforce_whitelist=_parse_bool(parsed.get("enforce-whitelist")),
+        enable_status=_parse_bool(parsed.get("enable-status")),
+        enable_query=_parse_bool(parsed.get("enable-query")),
     )

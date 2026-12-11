@@ -1,4 +1,5 @@
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QMainWindow,
@@ -15,6 +16,7 @@ from leoworld_control_center.core.server_config import (
     ServerConfigInfo,
     read_server_config,
 )
+from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
 from leoworld_control_center.core.settings import SettingsManager
 from leoworld_control_center.core.storage import StorageService
 from leoworld_control_center.core.systemd import SystemdClient
@@ -27,10 +29,11 @@ from leoworld_control_center.models.diagnostics import NetworkStatus, StorageSta
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
+    ServerProcessHealth,
     ServerStatus,
 )
 from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.navigation import SidebarNav
+from leoworld_control_center.ui.navigation import NAV_ITEMS, SidebarNav
 from leoworld_control_center.ui.pages import (
     BackupsPage,
     ConsolePage,
@@ -64,10 +67,14 @@ class MainWindow(QMainWindow):
         self.backup_service = BackupService(parent=self)
         self.storage_service = StorageService(parent=self)
         self.network_service = NetworkService(parent=self)
+        self.server_diagnostics = ServerDiagnosticsService(self)
 
         self._operation_busy = False
         self._server_active: bool | None = None
         self._console_initialized = False
+        self._server_config = ServerConfigInfo(
+            server_dir="", properties_path=""
+        )
 
         self._connect_signals()
         self._build_ui()
@@ -99,6 +106,9 @@ class MainWindow(QMainWindow):
 
         self.storage_service.storage_received.connect(self.update_storage)
         self.network_service.network_received.connect(self.update_network)
+        self.server_diagnostics.diagnostics_received.connect(
+            self.update_server_health
+        )
 
         self.logs.history_loaded.connect(self._on_log_history_loaded)
         self.logs.lines_received.connect(self._on_log_lines_received)
@@ -169,7 +179,19 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
         self.statusBar().showMessage("Ready")
 
+        self._setup_shortcuts()
         self.navigate_to("overview")
+
+    def _setup_shortcuts(self) -> None:
+        self._shortcuts: list[QShortcut] = []
+        for seq in ("Ctrl+R", "F5"):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(self.refresh_all)
+            self._shortcuts.append(sc)
+        for idx, (key, _label, _desc) in enumerate(NAV_ITEMS, start=1):
+            sc = QShortcut(QKeySequence(f"Alt+{idx}"), self)
+            sc.activated.connect(lambda k=key: self.navigate_to(k))
+            self._shortcuts.append(sc)
 
     def navigate_to(self, key: str) -> None:
         page = self._pages.get(key)
@@ -184,6 +206,14 @@ class MainWindow(QMainWindow):
             self._reload_console()
             if self._settings.log_auto_follow:
                 self.logs.start_follow(initial_lines=0)
+
+    def activate_from_external(self) -> None:
+        """Raise and focus the existing window when launched again."""
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
 
     def refresh(self) -> None:
         self.systemd.refresh_server()
@@ -241,8 +271,24 @@ class MainWindow(QMainWindow):
         self._server_active = status.is_active
         self._update_control_buttons()
 
+        try:
+            port = int(self._server_config.server_port or 25565)
+        except ValueError:
+            port = 25565
+        if hasattr(self, "server_diagnostics"):
+            self.server_diagnostics.refresh(
+                main_pid=status.numeric_pid,
+                is_active=status.is_active,
+                port=port,
+                enable_status=self._server_config.enable_status,
+            )
+
         if not self._operation_busy:
             self.statusBar().showMessage("System information updated.")
+
+    def update_server_health(self, health: ServerProcessHealth) -> None:
+        self.overview_page.update_server_health(health)
+        self.server_page.update_server_health(health)
 
     def update_backup(self, data: dict[str, str]) -> None:
         timer = BackupTimerStatus.from_properties(data)
@@ -268,6 +314,7 @@ class MainWindow(QMainWindow):
         self.network_page.update_network(network)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
+        self._server_config = config
         self.overview_page.update_server_config(config)
         self.server_page.update_server_config(config)
         self.network_page.update_server_config(config)
@@ -412,6 +459,14 @@ class MainWindow(QMainWindow):
         self.refresh_timer.stop()
         if hasattr(self, "logs"):
             self.logs.cleanup()
+        if hasattr(self, "server_diagnostics"):
+            self.server_diagnostics.cleanup()
+        if hasattr(self, "backup_service"):
+            self.backup_service.cleanup()
+        if hasattr(self, "storage_service"):
+            self.storage_service.cleanup()
+        if hasattr(self, "network_service"):
+            self.network_service.cleanup()
         event.accept()
 
     def show_error(self, message: str) -> None:

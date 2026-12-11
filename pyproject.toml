@@ -4,8 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leoworld-control-center"
-version = "0.1.0"
+version = "0.2.0"
 description = "Native desktop management application for LeoWorld Minecraft server"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = ["PySide6>=6.6"]
 
@@ -17,6 +19,9 @@ leoworld-cc = "leoworld_control_center.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+leoworld_control_center = ["assets/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

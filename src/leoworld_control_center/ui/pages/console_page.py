@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from leoworld_control_center import __version__
 from leoworld_control_center.ui.components import Card, InfoBanner, StatusBadge
 from leoworld_control_center.ui.pages.base import BasePage
 
@@ -37,11 +38,12 @@ class ConsolePage(BasePage):
         self.stream_badge = StatusBadge("Stopped", "neutral")
         self.header.add_action(self.stream_badge)
 
-        notice = InfoBanner(
-            "Read-only journal viewer: server input and administrative console commands are disabled in v0.1.0.",
+        self.notice_banner = InfoBanner(
+            "Read-only journal viewer: server input and administrative console "
+            f"commands are disabled in v{__version__}.",
             "info",
         )
-        self.page_layout.addWidget(notice)
+        self.page_layout.addWidget(self.notice_banner)
 
         viewer_card = Card("JOURNAL OUTPUT")
         toolbar = QHBoxLayout()
