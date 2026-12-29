@@ -32,6 +32,7 @@ from leoworld_control_center.core.host_resources import (
     read_host_memory,
 )
 from leoworld_control_center.core.logs import JournalLogClient
+from leoworld_control_center.core.managed_runner import ManagedServerRunner
 from leoworld_control_center.core.network import NetworkService
 from leoworld_control_center.core.notifications import NotificationService
 from leoworld_control_center.core.performance_history import PerformanceHistoryService
@@ -160,6 +161,8 @@ class MainWindow(QMainWindow):
             backup_timer=active_profile.backup_timer,
             backup_service=active_profile.backup_service,
         )
+        self.managed_runner = ManagedServerRunner(self)
+        self.managed_runner.set_profile(active_profile)
         self.logs = JournalLogClient(self, unit_name=managed_unit)
         self.backup_service = BackupService(
             backup_root=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
@@ -310,6 +313,15 @@ class MainWindow(QMainWindow):
         self.logs.lines_received.connect(self._on_log_lines_received)
         self.logs.follow_state_changed.connect(self._on_follow_state_changed)
         self.logs.error_occurred.connect(self._on_background_notice)
+
+        self.managed_runner.server_status_received.connect(self._on_managed_server_status)
+        self.managed_runner.operation_state_changed.connect(self._on_managed_operation_state)
+        self.managed_runner.operation_result_received.connect(self._on_managed_operation_result)
+        self.managed_runner.operation_finished.connect(self._on_managed_operation_finished)
+        self.managed_runner.history_loaded.connect(self._on_managed_history_loaded)
+        self.managed_runner.lines_received.connect(self._on_managed_lines_received)
+        self.managed_runner.error_occurred.connect(self._on_managed_error)
+
         self.keep_awake_guard.status_changed.connect(self._on_keep_awake_status)
 
     def _build_ui(self) -> None:
@@ -402,6 +414,20 @@ class MainWindow(QMainWindow):
         self.settings_page.laptop_preset_requested.connect(
             self._on_apply_laptop_preset
         )
+        self.settings_page.runtime_profile_updated.connect(
+            self._on_runtime_profile_updated
+        )
+        self.settings_page.set_active_profile(
+            self._active_profile, probe_java=self._auto_start
+        )
+        self.console_page.set_source_mode(
+            self._active_profile.is_process_managed,
+            (
+                self._active_profile.name
+                if self._active_profile.is_process_managed
+                else self._active_profile.systemd_unit
+            ),
+        )
 
         root.addWidget(self.sidebar)
         root.addWidget(self.stack, 1)
@@ -458,8 +484,39 @@ class MainWindow(QMainWindow):
             else:
                 self.show_error("Unable to save profiles.json.")
 
+    def _on_runtime_profile_updated(self, updated: ServerProfile) -> None:
+        if self.managed_runner.is_running:
+            self.settings_page.show_saved_feedback(
+                "Stop the running managed server before changing runtime settings.",
+                "warning",
+            )
+            return
+        if self.profile_manager.add_profile(updated, set_active=True):
+            self._active_profile = updated
+            self.managed_runner.set_profile(updated)
+            self.settings_page.show_saved_feedback(
+                "Runtime settings saved. Changes apply on next server start.",
+                "success",
+            )
+            self.statusBar().showMessage("Runtime settings saved.")
+        else:
+            self.settings_page.show_saved_feedback(
+                "Unable to save profiles.json.", "danger"
+            )
+
     def _on_profile_selected(self, profile_id: str) -> None:
         if profile_id == self._active_profile.profile_id:
+            return
+        if self.managed_runner.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                f"{self._active_profile.name} is currently running.\n\n"
+                "Stop the managed server before switching profiles so it is not orphaned.",
+            )
+            self.sidebar.set_profiles(
+                self.profile_manager.profiles, self._active_profile.profile_id
+            )
             return
         profile = self.profile_manager.get_profile(profile_id)
         if profile is None:
@@ -477,6 +534,12 @@ class MainWindow(QMainWindow):
         self.logs.stop_follow()
         self._console_initialized = False
         self.console_page.clear_view()
+        self.console_page.set_source_mode(
+            profile.is_process_managed,
+            profile.name if profile.is_process_managed else profile.systemd_unit,
+        )
+        self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
+        self.managed_runner.set_profile(profile)
 
         self.keep_awake_guard.sync_state(enabled=False, session_active=False)
         self.empty_tracker.reset()
@@ -575,7 +638,10 @@ class MainWindow(QMainWindow):
         if key == "console" and not self._console_initialized:
             self._console_initialized = True
             self._reload_console()
-            if self._settings.log_auto_follow:
+            if (
+                not self._active_profile.is_process_managed
+                and self._settings.log_auto_follow
+            ):
                 self.logs.start_follow(initial_lines=0)
         elif key in HEAVY_SCAN_PAGES and getattr(self, "_auto_start", False):
             self._refresh_heavy_scans()
@@ -663,7 +729,13 @@ class MainWindow(QMainWindow):
                 self.notification_service.set_intentional_operation_pending(True)
             if self._settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
                 self.backup_on_stop.arm()
-            if not self.systemd.control_server("stop"):
+            if self._active_profile.is_process_managed:
+                if not self.managed_runner.control_server("stop"):
+                    if hasattr(self, "notification_service"):
+                        self.notification_service.set_intentional_operation_pending(False)
+                    if hasattr(self, "backup_on_stop"):
+                        self.backup_on_stop.cancel()
+            elif not self.systemd.control_server("stop"):
                 if hasattr(self, "notification_service"):
                     self.notification_service.set_intentional_operation_pending(False)
                 if hasattr(self, "backup_on_stop"):
@@ -703,7 +775,11 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def refresh(self) -> None:
-        self.systemd.refresh_server()
+        profile = getattr(self, "_active_profile", None)
+        if profile is not None and profile.is_process_managed:
+            self.managed_runner.emit_status()
+        else:
+            self.systemd.refresh_server()
         self.systemd.refresh_backup_timer()
         if hasattr(self.systemd, "refresh_backup_service"):
             self.systemd.refresh_backup_service()
@@ -806,13 +882,48 @@ class MainWindow(QMainWindow):
             self._refresh_backups()
 
     def _reload_console(self) -> None:
+        if self._active_profile.is_process_managed:
+            self.managed_runner.reload_history()
+            return
         self.logs.fetch_history(self._settings.log_history_lines)
 
     def _toggle_console_follow(self, enabled: bool) -> None:
+        if self._active_profile.is_process_managed:
+            return
         if enabled:
             self.logs.start_follow(initial_lines=0)
         else:
             self.logs.stop_follow()
+
+    def _on_managed_server_status(self, status: ServerStatus) -> None:
+        if self._active_profile.is_process_managed:
+            self._apply_server_status(status)
+
+    def _on_managed_operation_state(self, state: str, message: str) -> None:
+        if self._active_profile.is_process_managed:
+            self.update_operation_state(state, message)
+
+    def _on_managed_operation_result(self, result: OperationResult) -> None:
+        if self._active_profile.is_process_managed:
+            self._on_operation_result(result)
+
+    def _on_managed_operation_finished(
+        self, action: str, success: bool, message: str
+    ) -> None:
+        if self._active_profile.is_process_managed:
+            self.operation_finished(action, success, message)
+
+    def _on_managed_history_loaded(self, lines: list[str]) -> None:
+        if self._active_profile.is_process_managed:
+            self.console_page.set_history(lines)
+
+    def _on_managed_lines_received(self, lines: list[str]) -> None:
+        if self._active_profile.is_process_managed:
+            self.console_page.append_lines(lines)
+
+    def _on_managed_error(self, message: str) -> None:
+        if self._active_profile.is_process_managed:
+            self.show_error(message)
 
     def _on_log_history_loaded(self, lines: list[str]) -> None:
         self.console_page.set_history(lines)
@@ -834,7 +945,11 @@ class MainWindow(QMainWindow):
         self.console_page.set_follow_active(active)
 
     def update_server(self, data: dict[str, str]) -> None:
-        status = ServerStatus.from_properties(data)
+        if self._active_profile.is_process_managed:
+            return
+        self._apply_server_status(ServerStatus.from_properties(data))
+
+    def _apply_server_status(self, status: ServerStatus) -> None:
         self._last_server_status = status
         self.overview_page.update_server(status)
         self.server_page.update_server(status)
@@ -1089,7 +1204,14 @@ class MainWindow(QMainWindow):
         result = apply_config_plan(self._server_dir, plan)
         if result.success:
             self.players_page.friend_username_edit.clear()
-            self.statusBar().showMessage(result.message)
+            msg = result.message
+            if (
+                self._active_profile.is_process_managed
+                and self.managed_runner.is_running
+                and self.managed_runner.send_whitelist_reload()
+            ):
+                msg = "Whitelist saved and reloaded live."
+            self.statusBar().showMessage(msg)
             self._refresh_players()
         else:
             self.show_error(result.message)
@@ -1106,7 +1228,14 @@ class MainWindow(QMainWindow):
 
         result = apply_config_plan(self._server_dir, plan)
         if result.success:
-            self.statusBar().showMessage(result.message)
+            msg = result.message
+            if (
+                self._active_profile.is_process_managed
+                and self.managed_runner.is_running
+                and self.managed_runner.send_whitelist_reload()
+            ):
+                msg = "Whitelist saved and reloaded live."
+            self.statusBar().showMessage(msg)
             self._refresh_players()
         else:
             self.show_error(result.message)
@@ -1161,7 +1290,13 @@ class MainWindow(QMainWindow):
             self.show_error(result.message)
 
     def control(self, action: str) -> None:
-        start_message = "Start the existing LeoWorld systemd service?"
+        is_managed = self._active_profile.is_process_managed
+        target_name = self._active_profile.name if is_managed else "LeoWorld"
+        start_message = (
+            f"Start {target_name} directly with Zephyr?"
+            if is_managed
+            else "Start the existing LeoWorld systemd service?"
+        )
         if action == "start":
             mem = self._last_host_memory
             if mem is None and getattr(self, "_auto_start", False):
@@ -1183,11 +1318,11 @@ class MainWindow(QMainWindow):
         messages = {
             "start": start_message,
             "stop": (
-                "Stop LeoWorld gracefully?\n\n"
+                f"Stop {target_name} gracefully?\n\n"
                 "This disconnects any connected players."
             ),
             "restart": (
-                "Restart LeoWorld?\n\n"
+                f"Restart {target_name}?\n\n"
                 "Connected players will be disconnected."
             ),
         }
@@ -1214,18 +1349,20 @@ class MainWindow(QMainWindow):
             self.backup_on_stop.arm()
         elif action in {"start", "restart"} and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
-        if not self.systemd.control_server(action):
+
+        runner = self.managed_runner if is_managed else self.systemd
+        if not runner.control_server(action):
             if hasattr(self, "notification_service"):
                 self.notification_service.set_intentional_operation_pending(False)
             if action == "stop" and hasattr(self, "backup_on_stop"):
                 self.backup_on_stop.cancel()
 
     def _update_control_buttons(self) -> None:
-        systemd_ready = (
-            hasattr(self, "_active_profile")
-            and self._active_profile.is_systemd_managed
+        profile_ready = hasattr(self, "_active_profile") and (
+            self._active_profile.is_systemd_managed
+            or self._active_profile.is_process_managed
         )
-        enabled = (not self._operation_busy) and systemd_ready
+        enabled = (not self._operation_busy) and profile_ready
         active = self._server_active is True
 
         can_start = enabled and not active
@@ -1410,6 +1547,23 @@ class MainWindow(QMainWindow):
             False,
         )
 
+        managed_running = (
+            hasattr(self, "managed_runner") and self.managed_runner.is_running
+        )
+        if managed_running:
+            answer = QMessageBox.question(
+                self,
+                "Stop Running Managed Server?",
+                f"{self._active_profile.name} is running directly under Zephyr.\n\n"
+                "Closing Zephyr will gracefully stop the server and disconnect players. "
+                "Stop the server and exit?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+
         if (
             self.systemd.operation_pending
             or self.systemd.has_running_processes
@@ -1426,6 +1580,8 @@ class MainWindow(QMainWindow):
             return
 
         self.refresh_timer.stop()
+        if hasattr(self, "managed_runner"):
+            self.managed_runner.cleanup()
         if hasattr(self, "performance_service"):
             self.performance_service.cleanup(
                 persist=getattr(self, "_auto_start", False)

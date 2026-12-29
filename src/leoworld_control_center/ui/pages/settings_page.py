@@ -14,6 +14,12 @@ from PySide6.QtWidgets import (
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.java_runtime import (
+    describe_jvm_args,
+    detect_server_jars,
+    discover_java_runtimes,
+    select_java_runtime,
+)
 from leoworld_control_center.core.server_config import ServerConfigInfo
 from leoworld_control_center.models.config_edits import (
     MAX_MAX_PLAYERS,
@@ -25,6 +31,8 @@ from leoworld_control_center.models.config_edits import (
     VALID_DIFFICULTIES,
     SafeServerTuning,
 )
+from leoworld_control_center.models.profile import ServerProfile, validate_server_jar
+from leoworld_control_center.models.runtime import JvmPreset
 from leoworld_control_center.models.settings import (
     HARDWARE_PROFILE_LABELS,
     VALID_AUTO_STOP_EMPTY_MINUTES,
@@ -55,6 +63,7 @@ class SettingsPage(BasePage):
     reset_requested = Signal()
     tuning_apply_requested = Signal(object)
     laptop_preset_requested = Signal()
+    runtime_profile_updated = Signal(object)
 
     def __init__(self, config_path: str = "", parent=None):
         super().__init__(
@@ -62,6 +71,8 @@ class SettingsPage(BasePage):
             "Configure Host+Play mode, presets, safe server tuning, and preferences.",
             parent,
         )
+        self._active_profile: ServerProfile | None = None
+        self._detected_java_major: int | None = None
 
         self._updating_widgets = False
 
@@ -519,6 +530,93 @@ class SettingsPage(BasePage):
         self.notif_card.body_layout.addLayout(notif_form)
         self.page_layout.addWidget(self.notif_card)
 
+        self.runtime_card = Card("MANAGED JAVA RUNTIME & JVM TUNING")
+        self.runtime_form = QFormLayout()
+        self.runtime_form.setContentsMargins(0, 0, 0, 0)
+        self.runtime_form.setSpacing(10)
+        self.runtime_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.runtime_java_label = QLabel("Auto-detect pending")
+        self.runtime_java_label.setWordWrap(True)
+
+        self.runtime_jar_combo = QComboBox()
+        self.runtime_jar_combo.setEditable(True)
+        self.runtime_jar_combo.setAccessibleName("Managed server JAR")
+        self.runtime_jar_combo.setAccessibleDescription(
+            "Relative server JAR filename inside the active profile's directory."
+        )
+
+        self.runtime_min_ram_spin = QSpinBox()
+        self.runtime_min_ram_spin.setRange(512, 32768)
+        self.runtime_min_ram_spin.setSingleStep(512)
+        self.runtime_min_ram_spin.setSuffix(" MiB")
+        self.runtime_min_ram_spin.setAccessibleName("Managed server minimum RAM")
+        self.runtime_min_ram_spin.setAccessibleDescription(
+            "Initial JVM heap size (-Xms) in MiB."
+        )
+
+        self.runtime_max_ram_spin = QSpinBox()
+        self.runtime_max_ram_spin.setRange(512, 65536)
+        self.runtime_max_ram_spin.setSingleStep(512)
+        self.runtime_max_ram_spin.setSuffix(" MiB")
+        self.runtime_max_ram_spin.setAccessibleName("Managed server maximum RAM")
+        self.runtime_max_ram_spin.setAccessibleDescription(
+            "Maximum JVM heap size (-Xmx) in MiB."
+        )
+
+        self.runtime_preset_combo = QComboBox()
+        self.runtime_preset_combo.setAccessibleName("Managed server JVM preset")
+        self.runtime_preset_combo.setAccessibleDescription(
+            "Select Host+Play ZGC, Aikar G1GC, or Minimal JVM flags."
+        )
+        self.runtime_preset_combo.addItem("Host+Play ZGC (Recommended)", "host_play_zgc")
+        self.runtime_preset_combo.addItem("Aikar G1GC", "aikar_g1gc")
+        self.runtime_preset_combo.addItem("Minimal", "minimal")
+        self.runtime_preset_combo.currentIndexChanged.connect(self._update_jvm_preview)
+        self.runtime_min_ram_spin.valueChanged.connect(self._update_jvm_preview)
+        self.runtime_max_ram_spin.valueChanged.connect(self._update_jvm_preview)
+
+        self.runtime_smooth_priority_check = QCheckBox(
+            "Smooth gaming priority (let your game stay responsive)"
+        )
+        self.runtime_smooth_priority_check.setAccessibleName("Smooth gaming CPU priority")
+        self.runtime_smooth_priority_check.setAccessibleDescription(
+            "Run the managed Java server at nice priority 5 so the local game client stays smooth."
+        )
+        self.runtime_smooth_priority_check.toggled.connect(self._on_smooth_priority_toggled)
+
+        self.runtime_nice_spin = QSpinBox()
+        self.runtime_nice_spin.setRange(0, 19)
+        self.runtime_nice_spin.setAccessibleName("CPU nice priority")
+        self.runtime_nice_spin.setAccessibleDescription(
+            "Unprivileged Linux nice priority (0 normal, 5 recommended for Host+Play, 19 lowest)."
+        )
+
+        self.runtime_preview_label = QLabel("")
+        self.runtime_preview_label.setObjectName("muted")
+        self.runtime_preview_label.setWordWrap(True)
+
+        self.runtime_save_button = QPushButton("Save Runtime Settings")
+        self.runtime_save_button.setProperty("variant", "primary")
+        self.runtime_save_button.setAccessibleName("Save managed runtime settings")
+        self.runtime_save_button.setAccessibleDescription(
+            "Persist server JAR, RAM limits, JVM preset, and CPU priority to profiles.json."
+        )
+        self.runtime_save_button.clicked.connect(self._emit_runtime_profile)
+
+        self.runtime_form.addRow("Detected Java", self.runtime_java_label)
+        self.runtime_form.addRow("Server JAR", self.runtime_jar_combo)
+        self.runtime_form.addRow("Min RAM", self.runtime_min_ram_spin)
+        self.runtime_form.addRow("Max RAM", self.runtime_max_ram_spin)
+        self.runtime_form.addRow("JVM Preset", self.runtime_preset_combo)
+        self.runtime_form.addRow("Priority", self.runtime_smooth_priority_check)
+        self.runtime_form.addRow("CPU Nice (0-19)", self.runtime_nice_spin)
+        self.runtime_card.body_layout.addLayout(self.runtime_form)
+        self.runtime_card.body_layout.addWidget(self.runtime_preview_label)
+        self.runtime_card.body_layout.addWidget(self.runtime_save_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.runtime_card.hide()
+        self.page_layout.addWidget(self.runtime_card)
+
         self.diag_card = Card("APPLICATION & DIAGNOSTICS")
         self.diag_kv = KeyValueGrid()
         self.diag_kv.add_row("app", "Application", f"Zephyr v{__version__}")
@@ -555,6 +653,10 @@ class SettingsPage(BasePage):
         self._advanced_mode = adv
         self.perf_card.setVisible(adv)
         self.diag_card.setVisible(adv)
+        self.runtime_form.setRowVisible(self.runtime_nice_spin, adv)
+        self.runtime_form.setRowVisible(self.runtime_smooth_priority_check, not adv)
+        self.runtime_preview_label.setVisible(adv)
+        self._update_jvm_preview()
         for field in (self.log_limit_combo, self.auto_follow_check, self.wrap_lines_check):
             self.pref_form.setRowVisible(field, adv)
         self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
@@ -624,6 +726,119 @@ class SettingsPage(BasePage):
                 "High CPU or memory warnings"
             )
         self._sync_secure_profile_checkbox()
+
+    def set_active_profile(self, profile: ServerProfile, *, probe_java: bool = True) -> None:
+        """Show/populate managed runtime card only for managed_process profiles."""
+        from pathlib import Path
+
+        self._active_profile = profile
+        is_managed = profile.is_process_managed
+        self.runtime_card.setVisible(is_managed)
+        if not is_managed:
+            return
+
+        detected_jars = detect_server_jars(Path(profile.server_dir))
+        self.runtime_jar_combo.blockSignals(True)
+        self.runtime_jar_combo.clear()
+        for jar in detected_jars:
+            self.runtime_jar_combo.addItem(jar)
+        if profile.server_jar:
+            if profile.server_jar not in detected_jars:
+                self.runtime_jar_combo.addItem(profile.server_jar)
+            self.runtime_jar_combo.setCurrentText(profile.server_jar)
+        elif detected_jars:
+            self.runtime_jar_combo.setCurrentIndex(0)
+        self.runtime_jar_combo.blockSignals(False)
+
+        self.runtime_min_ram_spin.blockSignals(True)
+        self.runtime_max_ram_spin.blockSignals(True)
+        self.runtime_min_ram_spin.setValue(profile.min_ram_mib)
+        self.runtime_max_ram_spin.setValue(profile.max_ram_mib)
+        self.runtime_min_ram_spin.blockSignals(False)
+        self.runtime_max_ram_spin.blockSignals(False)
+
+        preset_idx = self.runtime_preset_combo.findData(profile.jvm_preset)
+        self.runtime_preset_combo.setCurrentIndex(preset_idx if preset_idx >= 0 else 0)
+
+        self.runtime_nice_spin.setValue(profile.cpu_nice)
+        self.runtime_smooth_priority_check.blockSignals(True)
+        self.runtime_smooth_priority_check.setChecked(profile.cpu_nice > 0)
+        self.runtime_smooth_priority_check.blockSignals(False)
+
+        if probe_java:
+            runtimes = discover_java_runtimes(configured_java_path=profile.java_path)
+            selected = select_java_runtime(
+                runtimes,
+                mc_version=profile.minecraft_version,
+                configured_path=profile.java_path,
+            )
+            if selected is not None:
+                self._detected_java_major = selected.major_version
+                self.runtime_java_label.setText(selected.display_label)
+            else:
+                self._detected_java_major = None
+                self.runtime_java_label.setText("No Java runtime detected")
+        else:
+            self._detected_java_major = None
+            self.runtime_java_label.setText("Auto-detect ready (runs on launch)")
+        self._update_jvm_preview()
+
+    def _on_smooth_priority_toggled(self, checked: bool) -> None:
+        self.runtime_nice_spin.setValue(5 if checked else 0)
+
+    def _update_jvm_preview(self) -> None:
+        if self._active_profile is None or not self._active_profile.is_process_managed:
+            return
+        min_ram = self.runtime_min_ram_spin.value()
+        max_ram = max(min_ram, self.runtime_max_ram_spin.value())
+        raw_preset = str(self.runtime_preset_combo.currentData() or "host_play_zgc")
+        preset: JvmPreset = (
+            "aikar_g1gc"
+            if raw_preset == "aikar_g1gc"
+            else ("minimal" if raw_preset == "minimal" else "host_play_zgc")
+        )
+        try:
+            preview_profile = ServerProfile.from_mapping({
+                **self._active_profile.to_dict(),
+                "min_ram_mib": min_ram,
+                "max_ram_mib": max_ram,
+                "jvm_preset": preset,
+            })
+            args, note = describe_jvm_args(preview_profile, self._detected_java_major)
+        except ValueError as exc:
+            self.runtime_preview_label.setText(str(exc))
+            return
+        self.runtime_preview_label.setText(f"{note}\nFlags: {' '.join(args)}")
+
+    def _emit_runtime_profile(self) -> None:
+        if self._active_profile is None or not self._active_profile.is_process_managed:
+            return
+        min_ram = self.runtime_min_ram_spin.value()
+        max_ram = self.runtime_max_ram_spin.value()
+        if max_ram < min_ram:
+            self.show_saved_feedback("Max RAM must be greater than or equal to Min RAM.", "danger")
+            return
+        try:
+            jar = validate_server_jar(self.runtime_jar_combo.currentText())
+            raw_preset = str(self.runtime_preset_combo.currentData() or "host_play_zgc")
+            nice_val = (
+                self.runtime_nice_spin.value()
+                if getattr(self, "_advanced_mode", False)
+                else (5 if self.runtime_smooth_priority_check.isChecked() else 0)
+            )
+            updated = ServerProfile.from_mapping({
+                **self._active_profile.to_dict(),
+                "server_jar": jar,
+                "min_ram_mib": min_ram,
+                "max_ram_mib": max_ram,
+                "jvm_preset": raw_preset,
+                "cpu_nice": nice_val,
+            })
+        except ValueError as exc:
+            self.show_saved_feedback(str(exc), "danger")
+            return
+        self._active_profile = updated
+        self.runtime_profile_updated.emit(updated)
 
     def _sync_secure_profile_checkbox(self) -> None:
         self.tuning_secure_profile_check.blockSignals(True)

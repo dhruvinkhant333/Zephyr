@@ -590,8 +590,8 @@ def test_main_window_profile_switching_clears_stale_state(tmp_path):
     assert window.network_service._minecraft_port == 25572
     assert window.settings_page.tuning_max_players_spin.value() == 12
     assert window.settings_page.tuning_secure_profile_warning.isHidden() is False
-    # Standalone managed_process disables Start/Stop/Restart
-    assert window.overview_page.start_button.isEnabled() is False
+    # Managed standalone profiles now support direct Start in Batch 4B
+    assert window.overview_page.start_button.isEnabled() is True
     assert window.overview_page.stop_button.isEnabled() is False
 
     window.close()

@@ -45,7 +45,8 @@ class ConsolePage(BasePage):
         )
         self.page_layout.addWidget(self.notice_banner)
 
-        viewer_card = Card("JOURNAL OUTPUT")
+        self.viewer_card = Card("JOURNAL OUTPUT")
+        viewer_card = self.viewer_card
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
 
@@ -136,6 +137,35 @@ class ConsolePage(BasePage):
     @property
     def buffered_lines(self) -> list[str]:
         return list(self._buffer)
+
+    def set_source_mode(self, managed: bool, label: str = "") -> None:
+        """Switch viewer labels between read-only systemd journal and managed process stdout/stderr."""
+        if managed:
+            name = label or "managed server"
+            self.header.subtitle_label.setText(
+                f"Managed Process Output — live redacted stdout/stderr for {name}."
+            )
+            self.viewer_card.set_heading("MANAGED PROCESS OUTPUT")
+            self.notice_banner.set_message(
+                "Managed Process Output: auth commands and tokens are automatically redacted. "
+                "Arbitrary console commands are disabled; whitelists reload live automatically.",
+                "info",
+            )
+            self.follow_button.setEnabled(False)
+            self.follow_button.setText("Live Stream Active")
+        else:
+            unit = label or "leoworld-26.4.service"
+            self.header.subtitle_label.setText(
+                f"Read-only systemd journal stream (`journalctl --user -u {unit}`)."
+            )
+            self.viewer_card.set_heading("JOURNAL OUTPUT")
+            self.notice_banner.set_message(
+                "Read-only journal viewer: server input and administrative console "
+                f"commands are disabled in v{__version__}.",
+                "info",
+            )
+            self.follow_button.setEnabled(True)
+            self.follow_button.setText("Stop Follow" if self._following else "Follow Live")
 
     def apply_preferences(self, max_lines: int, wrap_lines: bool) -> None:
         self._max_lines = max(50, max_lines)

@@ -26,6 +26,7 @@ from leoworld_control_center.models.profile import (
     ServerProfile,
     default_legacy_profile,
 )
+from leoworld_control_center.models.runtime import JavaRuntimeInfo, JvmPreset
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -62,6 +63,8 @@ __all__ = [
     "OperationOutcome",
     "OperationResult",
     "SafeServerTuning",
+    "JavaRuntimeInfo",
+    "JvmPreset",
     "ServerDirInspection",
     "ServerProcessHealth",
     "ServerProfile",
