@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -168,3 +168,4 @@ class ServerProcessHealth:
     slp_motd: str = ""
     slp_available: bool | None = None
     slp_note: str = ""
+    players_sample: tuple[tuple[str, str], ...] = field(default_factory=tuple)

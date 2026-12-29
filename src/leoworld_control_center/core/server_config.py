@@ -22,6 +22,7 @@ ALLOWED_PROPERTY_KEYS = frozenset({
     "enforce-whitelist",
     "enable-status",
     "enable-query",
+    "hide-online-players",
 })
 
 
@@ -53,6 +54,7 @@ class ServerConfigInfo:
     enforce_whitelist: bool | None = None
     enable_status: bool | None = None
     enable_query: bool | None = None
+    hide_online_players: bool | None = None
 
 
 def parse_server_properties(text: str) -> dict[str, str]:
@@ -104,4 +106,5 @@ def read_server_config(server_dir: Path | None = None) -> ServerConfigInfo:
         enforce_whitelist=_parse_bool(parsed.get("enforce-whitelist")),
         enable_status=_parse_bool(parsed.get("enable-status")),
         enable_query=_parse_bool(parsed.get("enable-query")),
+        hide_online_players=_parse_bool(parsed.get("hide-online-players")),
     )

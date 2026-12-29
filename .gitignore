@@ -31,6 +31,20 @@ settings.json
 *auth*.json
 .env
 .env.*
+*.pem
+*.key
+*.crt
+perf_history*.jsonl
+*.jsonl
+*.db
+*.sqlite*
+
+# Test / editor artifacts
+.coverage.*
+junit.xml
+.DS_Store
+.vscode/
+.idea/
 
 # Editor / manual backup copies
 *.bak

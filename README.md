@@ -1,27 +1,44 @@
 # LeoWorld Control Center
 
-Native Fedora KDE desktop management application for the existing LeoWorld
-Minecraft server (`leoworld-26.4.service`).
+Local-first desktop management and diagnostics platform for Minecraft servers on Fedora Linux / KDE Plasma, built with Python, PySide6 (Qt 6), and systemd user services.
 
-## Implemented Features (`v0.2.0`)
+> **Current Status:** `v0.2.0` is the latest committed release. `v0.3.0` (Stages 1–5: Remote Access Diagnostics, Player & Offline Identity Visibility, Performance History & Overload Alerts, Backup Verification & Restore Preflight, Desktop Notifications & Async UX) is implemented and release-prepared on `feature/v0.3-secure-remote-platform`, pending owner review, sanitized public-history construction, commit, tag, and publication (not yet publicly released).
+> **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
 
-- **Native Fedora KDE Integration**: Bundled SVG icon, `org.leoworld.ControlCenter` Wayland/KDE desktop file ID, single-instance window activation (`SingleInstanceGuard`), AppStream metainfo, and user-level `~/.local/share` install/uninstall scripts.
-- **Overview**: Real-time dashboard summarizing server state, uptime, memory, CPU/threads, localhost SLP player count, backup timer/service/snapshots, storage usage, Tailscale & port `25565` status, and host environment details.
-- **Server**: Detailed `systemd --user` telemetry (`LoadState`, `ActiveState`, `SubState`, `UnitFileState`, `MainPID`, cgroup memory/CPU, restarts), verified Java process health (`ps`), read-only localhost Server List Ping (SLP) player count, `online-mode=false` security warning, and guarded Start / Graceful Stop / Restart controls.
-- **Live Console**: Read-only systemd journal viewer (`journalctl --user -u leoworld-26.4.service`) with history loading, live follow mode, pause/resume, visible-buffer filtering, scroll-to-latest, and local view clear.
-- **Backups**: Read-only inspection of `leoworld-backup.timer`, `leoworld-backup.service`, health & retention diagnostics, storage trends, journal run history, disk space, and snapshot inventory in `~/Minecraft-Server-Backups`.
-- **Restore**: Read-only backup inventory preview communicating that restore execution is disabled in `v0.2.0`.
-- **Storage**: Read-only `/home` filesystem capacity, mount options (`compress=zstd:1`), Btrfs allocation metrics, and backup footprint.
-- **Network**: Read-only Tailscale diagnostics (version, state, Serve status, device, private tailnet peers), `firewalld` active zone summary, local port `25565` listener verification, and explicit distinction between local loopback listening (`127.0.0.1:25565`) and remote Tailscale reachability.
-- **Settings**: Atomic local JSON preferences under `$XDG_CONFIG_HOME/leoworld-control-center/settings.json` for dark theme (`Obsidian Dark`, `Slate Dark`), refresh interval, and Live Console display options.
-- **Keyboard Shortcuts**: `Alt+1`..`Alt+8` switch navigation pages; `Ctrl+R` or `F5` refreshes diagnostics.
+## What It Does
 
-## Installation
+LeoWorld Control Center monitors and safely manages an existing `systemd --user` Minecraft server without duplicating process managers, modifying backup retention scripts, binding servers to public interfaces, or exposing authentication secrets.
 
-On Fedora Linux (reusing the system-installed `PySide6` Qt 6 package):
+- **Server Lifecycle (`v0.1.0+`)**: Read-only telemetry via `systemctl --user`, Java process verification (`ps`), and explicitly confirmed Start / Graceful Stop / Restart controls with post-action state verification.
+- **Live Console (`v0.1.0+`)**: Read-only `journalctl` viewer with history buffering, live follow mode, pause/resume, visible-line search, and safe subprocess cleanup on exit.
+- **Storage & Backup Diagnostics (`v0.1.0+`)**: Read-only disk capacity (`df`), mount options (`findmnt`), unprivileged Btrfs metrics (`btrfs filesystem usage -b`), and backup timer/service/journal inspection.
+- **Remote Access Diagnostics (`v0.3.0` prepared)**: Read-only assessment of local port listeners (`ss`), Tailscale daemon & peers (`tailscale status --json`), Tailscale Serve TCP forwarding (`tailscale serve status --json`), Funnel public-exposure detection, and `firewalld` zones.
+- **Player & Offline Identity Visibility (`v0.3.0` prepared)**: Read-only localhost SLP sampling, bounded non-chat journal session parsing, `whitelist.json` / `ops.json` / `usercache.json` inspection, and offline-mode UUIDv3 case-sensitivity diagnostics — strictly excluding authentication mod secret files.
+- **Performance History & Overload Alerts (`v0.3.0` prepared)**: Monotonic-interval CPU calculation, cgroup memory tracking, bounded local trend history, Qt sparkline charts, sustained hysteresis overload detection, and recovery tracking.
+- **Backup Verification & Restore Preflight (`v0.3.0` prepared)**: Non-destructive snapshot structural verification (metadata-only `stat`/`lstat` on auth config, symlink escape protection, `.mca` checks) and read-only restore readiness checklist with copyable CLI recovery steps.
+- **Notifications & Desktop Polish (`v0.3.0` prepared)**: Deduplicated cooldown-gated desktop alerts, optional system tray fallback, secret redaction in alert text, and off-thread snapshot verification.
+
+## Supported Platform & Requirements
+
+- **Tested Platform:** Fedora Linux / KDE Plasma (Wayland desktop integration via `org.leoworld.ControlCenter`).
+- **Python:** `>= 3.12` (verified locally on Python `3.15.2` with PySide6 / Qt 6). Windows and macOS are **not** currently supported or tested (`systemd --user`, `journalctl`, `ss`, `firewall-cmd`, and Btrfs tooling assume Linux).
+- **Fedora Prerequisites:**
+  - `python3 >= 3.12` and `systemd` user session (`systemd --user`, `systemctl`, `journalctl`).
+  - `python3-pyside6` (`PySide6 >= 6.6` — recommended via Fedora system packages with `--system-site-packages`).
+  - `desktop-file-utils` (optional, for validating `.desktop` installation via `desktop-file-validate` / `update-desktop-database`).
+- **Optional Runtime Integrations:**
+  - `tailscale` (Tailscale CLI/daemon for tailnet status, peers, and `tailscale serve status --json` checks).
+  - `firewalld` (`firewall-cmd` for read-only active zone and port exposure checks).
+  - `btrfs-progs` (`btrfs filesystem usage -b` for Btrfs capacity metrics).
+  - Standard Linux utilities: `iproute` (`ss`), `procps-ng` (`ps`), `coreutils` (`df`, `du`), and `util-linux` (`findmnt`). Missing optional tools degrade gracefully to unavailable/unknown status states.
+- **Compatibility Honesty:** Today's implementation is coupled to the local `systemd --user` Fabric Java deployment (`leoworld-26.4.service` / `leoworld-backup.timer`). Universal multi-engine adapters (Vanilla, Fabric, Paper, Purpur, Forge, NeoForge, Bedrock) are **planned** for `v0.5` and are not implemented yet.
+
+## Installation & Development Setup
+
+Public repository clone instructions are pending publication (no public remote is configured yet). From a local checkout on Fedora Linux (reusing Fedora's system Qt 6 / PySide6 installation):
 
 ```bash
-cd ~/Projects/LeoWorld-Control-Center
+cd /path/to/LeoWorld-Control-Center
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 pip install --no-build-isolation --no-deps -e .
@@ -30,66 +47,74 @@ pip install --no-build-isolation --no-deps -e .
 For development and running tests:
 
 ```bash
-pip install --no-build-isolation -e ".[dev]"
+pip install --no-build-isolation --no-deps -e .
+pip install pytest
 ```
 
-### User-Level KDE Desktop Integration (`~/.local/share`)
+### Keyboard Shortcuts
 
-Install the desktop launcher, SVG icon, and AppStream metadata for the current user (will not overwrite existing files unless `--force` is passed):
+- `Alt+1`–`Alt+9`, `Alt+0`: Switch across the 10 sidebar pages (`Overview`, `Server`, `Performance`, `Live Console`, `Players`, `Backups`, `Restore`, `Storage`, `Network`, `Settings`).
+- `Ctrl+R` / `F5`: Trigger an immediate refresh across diagnostics services.
+
+### Launching & User-Level Desktop Integration
+
+Run from source:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m leoworld_control_center
+# or, after editable install:
+.venv/bin/leoworld-cc
+```
+
+Install launcher, SVG icon, and AppStream metadata into `~/.local/share`:
 
 ```bash
 ./scripts/install-desktop.sh
-```
-
-Uninstall user-level desktop integration:
-
-```bash
+# To remove:
 ./scripts/uninstall-desktop.sh
 ```
 
-## Launch
+### Running Tests & Static Checks
+
+All tests run headless using mocks and temporary directories (they never control real systemd units, Tailscale, firewalld, or live worlds):
 
 ```bash
-cd ~/Projects/LeoWorld-Control-Center
-source .venv/bin/activate
-PYTHONPATH=src python -m leoworld_control_center
+QT_QPA_PLATFORM=offscreen .venv/bin/pytest -v
+.venv/bin/python -m compileall -q src tests
+git diff --check
 ```
 
-Or run the installed entry point from any directory:
+## Security & Privacy Principles
 
-```bash
-/home/Leo/Projects/LeoWorld-Control-Center/.venv/bin/leoworld-cc
-```
+- **No `shell=True`, no `sudo`, no privilege escalation.** External commands execute exclusively through [`AsyncCommandRunner`](src/leoworld_control_center/core/process.py) against a frozen executable allowlist.
+- **Strict Secret Isolation:** Authentication files (including `offline-utils-auth.json`) are never opened, read, logged, or surfaced; alert messages apply redaction patterns before recording.
+- **Localhost-By-Default:** Keep Minecraft bound to `127.0.0.1` (`server-ip=127.0.0.1`); never enable Tailscale Funnel automatically; keep game transport separate from host administration.
+- **Read-Only Default:** Monitoring never mutates world saves, backup retention, `server.properties`, or player whitelists.
 
-Run the test suite:
+See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md).
 
-```bash
-.venv/bin/pytest -v
-```
+## Roadmap
 
-## Architecture
+- **v0.3** *(in review)* — Security diagnostics, observability/performance history, read-only players, backup verification, and notifications.
+- **v0.4** *(planned)* — Independent service controls and privacy profiles.
+- **v0.5** *(planned)* — Universal server profiles and capability-driven adapter architecture.
+- **v0.6** *(planned)* — Gameplay Studio and Hybrid Builder Mode.
+- **v0.7** *(planned)* — Advanced server administration and native management integrations (e.g., localhost MSMP).
+- **v0.8** *(planned)* — Multi-server operations.
+- **v0.9** *(planned)* — Authorized private remote administration.
+- **v1.0** *(planned)* — Stable universal platform, documented compatibility matrix, and packaging.
 
-The codebase follows a local-first, modular separation under `src/leoworld_control_center/`:
+Details: [`docs/PRODUCT_CHARTER.md`](docs/PRODUCT_CHARTER.md) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) · [`docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md`](docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md)
 
-- `models/`: Immutable dataclasses for server status, process health, operation outcomes, backup inventory/health/runs, storage/network diagnostics, and validated settings.
-- `core/`: Asynchronous `QProcess` services with an explicit executable allowlist (`systemctl`, `journalctl`, `du`, `df`, `findmnt`, `btrfs`, `tailscale`, `ss`, `ps`, `firewall-cmd`), non-blocking localhost SLP status ping (`QTcpSocket`), read-only `server.properties` inspection, and atomic XDG settings persistence.
-- `ui/`: PySide6 `MainWindow`, `SidebarNav` + `QStackedWidget` navigation, reusable cards/badges/banners, dark themes (`Obsidian Dark`, `Slate Dark`), and 8 scrollable pages (`Overview`, `Server`, `Live Console`, `Backups`, `Restore`, `Storage`, `Network`, `Settings`).
-- `packaging/` & `scripts/`: Freedesktop `.desktop`, AppStream `.metainfo.xml`, and safe user-level install/uninstall scripts.
-- `docs/`: [`SAFETY.md`](docs/SAFETY.md) and [`REMOTE_ACCESS_ARCHITECTURE.md`](docs/REMOTE_ACCESS_ARCHITECTURE.md).
+## Known Limitations
 
-## Safety
+- **Single-Server Coupling:** Default unit names (`leoworld-26.4.service`, `leoworld-backup.service`) and paths remain specialized until `v0.5` multi-profile adapters land.
+- **Read-Only Restore & Config:** Restore execution and `whitelist.json` / `server.properties` writes are intentionally disabled; Restore provides a preflight checklist and copyable manual CLI commands.
+- **Offline-Mode Identity:** With `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer; case variations produce distinct offline UUIDv3 identifiers.
+- **Linux/systemd Required:** Non-Linux and non-systemd hosts are outside the current verified runtime matrix.
 
-- Uses the existing `systemd --user` units (`leoworld-26.4.service`, `leoworld-backup.timer`, `leoworld-backup.service`).
-- Never runs `shell=True`, never invokes `sudo`, and never launches a second Minecraft server.
-- Never modifies world data, server configuration, Btrfs layout, backup retention, firewall rules, or Tailscale exposure.
-- Never reads, stores, or logs authentication secrets (`offline-utils-auth.json`, Tailscale keys, or WAN endpoints).
-- Requires confirmation before every server Start, Stop, or Restart operation and verifies the resulting `systemd` state.
+## Documentation Map
 
-## Troubleshooting
-
-- **PySide6 import error in `.venv`**: Ensure the virtual environment was created with `--system-site-packages` and Fedora's `python3-pyside6` package is installed (`python3 -c "import PySide6"`).
-- **KDE task manager icon missing**: Ensure `desktopFileName` matches `org.leoworld.ControlCenter` (configured automatically in `app.py`) and run `./scripts/install-desktop.sh`.
-- **Remote Tailscale clients cannot reach port `25565`**: By default, `server-ip=127.0.0.1` binds Minecraft exclusively to localhost. See [`docs/REMOTE_ACCESS_ARCHITECTURE.md`](docs/REMOTE_ACCESS_ARCHITECTURE.md) for the researched private remote-access design.
-- **`online-mode=false` security banner**: Indicates Mojang/Microsoft player authentication is disabled in `server.properties`. Tailscale encrypts network transport between tailnet devices, which is separate from Minecraft username verification.
-- **Player count shows `Unavailable`**: Player count uses read-only localhost Server List Ping (`127.0.0.1:25565`) when the server is active and `enable-status=true`; it reports `Unavailable` when stopped or disabled.
-- **Unprivileged Btrfs chunk details**: `btrfs filesystem usage -b` runs without `sudo`; overall Btrfs capacity and allocation metrics are shown, while kernel per-device chunk details require root and are safely omitted.
+- Product: [`docs/PRODUCT_CHARTER.md`](docs/PRODUCT_CHARTER.md) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) · [`docs/PRODUCT_REQUIREMENTS.md`](docs/PRODUCT_REQUIREMENTS.md)
+- Architecture: [`docs/architecture/SYSTEM_ARCHITECTURE.md`](docs/architecture/SYSTEM_ARCHITECTURE.md) · [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md) · [`docs/REMOTE_ACCESS_ARCHITECTURE.md`](docs/REMOTE_ACCESS_ARCHITECTURE.md)
+- Development & Portfolio: [`docs/development/PYTHON_SKILL_MATRIX.md`](docs/development/PYTHON_SKILL_MATRIX.md) · [`docs/development/ENGINEERING_JOURNAL.md`](docs/development/ENGINEERING_JOURNAL.md) · [`docs/development/PROJECT_HANDOFF.md`](docs/development/PROJECT_HANDOFF.md)

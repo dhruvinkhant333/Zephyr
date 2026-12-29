@@ -13,7 +13,9 @@ from leoworld_control_center import __version__
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("overview", "Overview", "Dashboard summary of server and host health"),
     ("server", "Server", "Systemd service details and guarded server controls"),
+    ("performance", "Performance", "Resource telemetry, history trends, and overload alerts"),
     ("console", "Live Console", "Read-only systemd journal viewer"),
+    ("players", "Players", "Read-only online players, whitelist, operators, and UUID checks"),
     ("backups", "Backups", "Automated backup schedule and snapshot inventory"),
     ("restore", "Restore", "Read-only backup inspection and restore preview"),
     ("storage", "Storage", "Read-only filesystem, Btrfs, and backup usage"),
@@ -57,7 +59,12 @@ class SidebarNav(QFrame):
             btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             btn.setAccessibleName(label)
             btn.setAccessibleDescription(description)
-            btn.setToolTip(f"{description} (Alt+{index})")
+            shortcut_hint = (
+                f"Alt+{index}" if index <= 9 else ("Alt+0" if index == 10 else "")
+            )
+            btn.setToolTip(
+                f"{description} ({shortcut_hint})" if shortcut_hint else description
+            )
             btn.clicked.connect(lambda _checked=False, k=key: self._on_clicked(k))
 
             self._button_group.addButton(btn)

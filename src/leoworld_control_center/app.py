@@ -39,10 +39,11 @@ def main():
 
     window = MainWindow()
     if not icon.isNull():
-        window.setWindowIcon(icon)
+        window.set_app_icon(icon)
 
     guard.activate_requested.connect(window.activate_from_external)
     app.aboutToQuit.connect(guard.release)
+    app.aboutToQuit.connect(window.notification_service.cleanup)
 
     window.show()
     return app.exec()

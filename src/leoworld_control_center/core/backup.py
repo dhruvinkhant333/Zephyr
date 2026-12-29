@@ -202,7 +202,7 @@ def parse_backup_journal(output: str) -> tuple[BackupRunRecord, ...]:
                 current_status = "Success"
             flush()
         elif current_ts and msg and msg[0].isdigit() and "/" in msg:
-            # e.g. `2.3G        /home/Leo/Minecraft-Server-Backups/...`
+            # e.g. `2.3G        /srv/minecraft/backups/...`
             current_size = msg.split()[0]
 
     flush()

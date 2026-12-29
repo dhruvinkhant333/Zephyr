@@ -3,9 +3,11 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton
 
 from leoworld_control_center.core.process import format_bytes
 from leoworld_control_center.core.server_config import (
+    DEFAULT_SERVER_DIR,
     OFFLINE_MODE_WARNING,
     ServerConfigInfo,
 )
+from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
 from leoworld_control_center.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
@@ -36,6 +38,10 @@ class ServerPage(BasePage):
         )
 
         self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setAccessibleName("Refresh server status")
+        self.refresh_button.setAccessibleDescription(
+            "Re-query systemd unit status, process health, and server configuration."
+        )
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
@@ -55,10 +61,22 @@ class ServerPage(BasePage):
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         self.start_button = QPushButton("Start Server")
+        self.start_button.setAccessibleName("Start Minecraft server")
+        self.start_button.setAccessibleDescription(
+            "Prompt for confirmation and start the managed systemd server unit."
+        )
         self.start_button.setProperty("variant", "primary")
         self.stop_button = QPushButton("Graceful Stop")
+        self.stop_button.setAccessibleName("Stop Minecraft server gracefully")
+        self.stop_button.setAccessibleDescription(
+            "Prompt for confirmation and stop the managed systemd server unit gracefully."
+        )
         self.stop_button.setProperty("variant", "danger")
         self.restart_button = QPushButton("Restart Server")
+        self.restart_button.setAccessibleName("Restart Minecraft server")
+        self.restart_button.setAccessibleDescription(
+            "Prompt for confirmation and restart the managed systemd server unit."
+        )
 
         self.start_button.clicked.connect(lambda: self.control_requested.emit("start"))
         self.stop_button.clicked.connect(lambda: self.control_requested.emit("stop"))
@@ -118,7 +136,7 @@ class ServerPage(BasePage):
         self.safety_kv.add_row(
             "server_dir",
             "Server Directory",
-            "/home/Leo/Minecraft-Servers/LeoWorld-26.4",
+            str(DEFAULT_SERVER_DIR),
         )
         self.safety_kv.add_row(
             "versions",
@@ -134,6 +152,11 @@ class ServerPage(BasePage):
             "auth_mode",
             "Player Authentication",
             "Checking server.properties...",
+        )
+        self.safety_kv.add_row(
+            "access_summary",
+            "Whitelist & Identity",
+            "Checking whitelist.json and ops.json...",
         )
         self.safety_kv.add_row(
             "guarantees",
@@ -219,6 +242,25 @@ class ServerPage(BasePage):
         else:
             self.players_tile.set_value("Unavailable", "")
         self.health_kv.set_value("players_note", health.slp_note or "Unavailable")
+
+    def update_players(self, inv: PlayerInventory) -> None:
+        parts = [
+            f"{len(inv.whitelist)} whitelisted ({inv.whitelist_file_state})",
+            f"{len(inv.ops)} ops",
+        ]
+        if inv.identity_warnings:
+            parts.append(f"{len(inv.identity_warnings)} identity notice(s)")
+        self.safety_kv.set_value("access_summary", " · ".join(parts))
+
+        if inv.online_players:
+            names = ", ".join(p.name for p in inv.online_players)
+            self.health_kv.set_value(
+                "players_note", f"{inv.state_label}: {names}"
+            )
+        elif inv.data_state == PlayerDataState.CACHED_OFFLINE:
+            self.health_kv.set_value("players_note", "Server offline (0 live)")
+        elif inv.data_source_note:
+            self.health_kv.set_value("players_note", inv.data_source_note)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
         self.safety_kv.set_value("server_dir", config.server_dir)

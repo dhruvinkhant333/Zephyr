@@ -6,6 +6,7 @@ from leoworld_control_center.ui.components.cards import (
     PageHeader,
     StatusBadge,
 )
+from leoworld_control_center.ui.components.sparkline import TrendChartWidget
 
 __all__ = [
     "Card",
@@ -14,4 +15,5 @@ __all__ = [
     "MetricTile",
     "PageHeader",
     "StatusBadge",
+    "TrendChartWidget",
 ]

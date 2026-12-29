@@ -5,12 +5,16 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
 )
 
 from leoworld_control_center import __version__
 from leoworld_control_center.core.process import format_bytes
+from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
     OFFLINE_MODE_WARNING,
     ServerConfigInfo,
@@ -20,7 +24,18 @@ from leoworld_control_center.models.backup_status import (
     BackupServiceStatus,
     BackupTimerStatus,
 )
-from leoworld_control_center.models.diagnostics import NetworkStatus, StorageStatus
+from leoworld_control_center.models.notifications import AlertEvent
+from leoworld_control_center.models.diagnostics import (
+    NetworkStatus,
+    RemoteAccessAssessment,
+    RemoteAccessState,
+    StorageStatus,
+)
+from leoworld_control_center.models.performance import (
+    OverloadSeverity,
+    PerformanceSnapshot,
+)
+from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
 from leoworld_control_center.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
@@ -34,7 +49,10 @@ from leoworld_control_center.ui.components import (
     StatusBadge,
 )
 from leoworld_control_center.ui.pages.base import BasePage
-from leoworld_control_center.ui.pages.helpers import systemd_tone
+from leoworld_control_center.ui.pages.helpers import (
+    configure_readonly_table,
+    systemd_tone,
+)
 
 
 class OverviewPage(BasePage):
@@ -42,6 +60,7 @@ class OverviewPage(BasePage):
 
     refresh_requested = Signal()
     control_requested = Signal(str)
+    clear_alerts_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -51,6 +70,10 @@ class OverviewPage(BasePage):
         )
 
         self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setAccessibleName("Refresh dashboard")
+        self.refresh_button.setAccessibleDescription(
+            "Refresh server, player, backup, storage, and network diagnostics."
+        )
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
@@ -67,6 +90,7 @@ class OverviewPage(BasePage):
         self.server_kv.add_row("started", "Started")
         self.server_kv.add_row("endpoint", "Local Bind", "127.0.0.1:25565 (max 5 players)")
         self.server_kv.add_row("auth", "Player Auth (online-mode)", "Checking...")
+        self.server_kv.add_row("load", "Load & Overload Status", "Checking...")
         self.server_card.body_layout.addWidget(self.server_kv)
 
         health_strip = QGridLayout()
@@ -92,10 +116,22 @@ class OverviewPage(BasePage):
         controls = QHBoxLayout()
         controls.setSpacing(10)
         self.start_button = QPushButton("Start")
+        self.start_button.setAccessibleName("Start Minecraft server")
+        self.start_button.setAccessibleDescription(
+            "Prompt for confirmation and start the managed Minecraft server service."
+        )
         self.start_button.setProperty("variant", "primary")
         self.stop_button = QPushButton("Stop")
+        self.stop_button.setAccessibleName("Stop Minecraft server")
+        self.stop_button.setAccessibleDescription(
+            "Prompt for confirmation and stop the managed Minecraft server service."
+        )
         self.stop_button.setProperty("variant", "danger")
         self.restart_button = QPushButton("Restart")
+        self.restart_button.setAccessibleName("Restart Minecraft server")
+        self.restart_button.setAccessibleDescription(
+            "Prompt for confirmation and restart the managed Minecraft server service."
+        )
 
         self.start_button.clicked.connect(lambda: self.control_requested.emit("start"))
         self.stop_button.clicked.connect(lambda: self.control_requested.emit("stop"))
@@ -166,6 +202,38 @@ class OverviewPage(BasePage):
         grid.addWidget(self.app_card, 1, 1)
         self.page_layout.addLayout(grid)
 
+        self.alerts_badge = StatusBadge("0 alerts", "neutral")
+        self.alerts_card = Card("RECENT ALERTS", accessory=self.alerts_badge)
+        self.alerts_table = QTableWidget()
+        self.alerts_table.setAccessibleName("Recent server and host alerts")
+        self.alerts_table.setAccessibleDescription(
+            "Read-only table of recent sanitized server, backup, storage, network, and performance alerts."
+        )
+        configure_readonly_table(
+            self.alerts_table,
+            ["Time", "Severity", "Alert", "Summary"],
+        )
+        hdr = self.alerts_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.alerts_table.setMaximumHeight(165)
+        self.alerts_card.body_layout.addWidget(self.alerts_table)
+
+        alert_actions = QHBoxLayout()
+        self.clear_alerts_button = QPushButton("Clear Alerts")
+        self.clear_alerts_button.setAccessibleName("Clear recent alert history")
+        self.clear_alerts_button.setAccessibleDescription(
+            "Clear recorded alerts from the in-app recent alerts list."
+        )
+        self.clear_alerts_button.clicked.connect(self.clear_alerts_requested.emit)
+        alert_actions.addStretch()
+        alert_actions.addWidget(self.clear_alerts_button)
+        self.alerts_card.body_layout.addLayout(alert_actions)
+        self.alerts_card.hide()
+        self.page_layout.addWidget(self.alerts_card)
+
         notice = QLabel(
             "Read-only monitoring is active. Refreshing the dashboard never edits "
             "server configuration, world files, or backup data."
@@ -233,6 +301,67 @@ class OverviewPage(BasePage):
             self.players_tile.set_value("Unavailable", health.slp_note or "Offline")
         else:
             self.players_tile.set_value("Unavailable", health.slp_note or "")
+
+    def update_players(self, inv: PlayerInventory) -> None:
+        if inv.data_state == PlayerDataState.CACHED_OFFLINE:
+            self.players_tile.set_value(
+                "0 (Offline)",
+                f"{len(inv.whitelist)} whitelisted · {len(inv.usercache)} cached",
+            )
+            return
+
+        if inv.online_count is not None:
+            max_p = inv.max_players if inv.max_players is not None else "?"
+            sub = inv.state_label
+            if inv.identity_warnings:
+                sub = f"{inv.state_label} · {len(inv.identity_warnings)} notice(s)"
+            self.players_tile.set_value(f"{inv.online_count} / {max_p}", sub)
+            return
+
+        self.players_tile.set_value("Unavailable", inv.state_label)
+
+    def update_performance(self, snapshot: PerformanceSnapshot) -> None:
+        latest = snapshot.latest_sample
+        if latest is not None and latest.active_state == "active":
+            if latest.instant_cpu_percent is not None:
+                threads = (
+                    f"{latest.threads} threads"
+                    if latest.threads is not None
+                    else ""
+                )
+                cum = (
+                    f" · Cum: {format_duration_seconds(latest.cumulative_cpu_seconds)}"
+                    if latest.cumulative_cpu_seconds is not None
+                    else ""
+                )
+                self.cpu_tile.set_value(
+                    f"{latest.instant_cpu_percent:.1f}%",
+                    f"{threads}{cum}".strip(" ·"),
+                )
+            if latest.effective_memory_bytes is not None:
+                peak = format_bytes(latest.cgroup_memory_peak_bytes)
+                self.memory_tile.set_value(
+                    format_bytes(latest.effective_memory_bytes),
+                    f"Peak: {peak}" if peak != "—" else latest.memory_source,
+                )
+
+        if snapshot.overall_severity == OverloadSeverity.CRITICAL:
+            self.server_kv.set_value("load", f"CRITICAL — {snapshot.overall_summary}")
+        elif snapshot.overall_severity == OverloadSeverity.ELEVATED:
+            self.server_kv.set_value("load", f"ELEVATED — {snapshot.overall_summary}")
+        elif snapshot.overall_severity == OverloadSeverity.RECOVERED:
+            self.server_kv.set_value("load", f"RECOVERED — {snapshot.overall_summary}")
+        elif snapshot.overall_severity == OverloadSeverity.NORMAL:
+            restarts = (
+                f" · {latest.n_restarts} restart(s)"
+                if (latest and latest.n_restarts is not None)
+                else ""
+            )
+            self.server_kv.set_value(
+                "load", f"{snapshot.overall_summary}{restarts}"
+            )
+        else:
+            self.server_kv.set_value("load", snapshot.overall_summary)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
         if not config.exists:
@@ -331,18 +460,37 @@ class OverviewPage(BasePage):
             "backups", format_bytes(storage.backup_dir_bytes)
         )
 
-    def update_network(self, net: NetworkStatus) -> None:
+    def update_network(
+        self,
+        net: NetworkStatus,
+        assessment: RemoteAccessAssessment | None = None,
+    ) -> None:
+        resolved = assessment or assess_remote_access(net)
+
+        short_badges = {
+            RemoteAccessState.LOCAL_ONLY: "Local-Only",
+            RemoteAccessState.PRIVATE_TAILNET_CONFIGURED: "Tailnet Ready",
+            RemoteAccessState.REMOTE_UNAVAILABLE: "Remote Off",
+            RemoteAccessState.PUBLIC_EXPOSURE_DETECTED: "Public Risk",
+            RemoteAccessState.POTENTIAL_LAN_EXPOSURE: "LAN Risk",
+            RemoteAccessState.UNKNOWN_INCOMPLETE: "Incomplete",
+        }
+        self.network_badge.set_state(
+            short_badges.get(resolved.state, resolved.state_label),
+            resolved.severity,
+        )
+
         if not net.tailscale_installed:
-            self.network_badge.set_state("Unavailable", "warning")
-            self.network_kv.set_value("tailscale", "Not installed / unavailable")
+            self.network_kv.set_value(
+                "tailscale",
+                "Check failed" if net.tailscale_check_failed else "Not installed / unavailable",
+            )
         elif net.tailscale_running:
-            self.network_badge.set_state("Connected", "success")
             self.network_kv.set_value(
                 "tailscale",
                 f"Running · v{net.tailscale_version}",
             )
         else:
-            self.network_badge.set_state(net.backend_state or "Stopped", "warning")
             self.network_kv.set_value(
                 "tailscale",
                 f"{net.backend_state} · v{net.tailscale_version}",
@@ -359,14 +507,31 @@ class OverviewPage(BasePage):
         else:
             self.network_kv.set_value("listener", "Unavailable")
 
-        if net.remote_tailscale_reachable is True:
-            self.network_kv.set_value("reachability", "Non-loopback bind (check firewall/ACLs)")
-        elif net.remote_tailscale_reachable is False:
-            self.network_kv.set_value(
-                "reachability",
-                "Not reachable remotely (loopback 127.0.0.1 bind)"
-                if net.server_listening
-                else "Not reachable (server not listening)",
-            )
+        if resolved.state == RemoteAccessState.PRIVATE_TAILNET_CONFIGURED:
+            remote_summary = f"Serve active ({resolved.tailnet_endpoint})"
+        elif resolved.state == RemoteAccessState.LOCAL_ONLY:
+            remote_summary = "Local-only (Serve not configured)"
         else:
-            self.network_kv.set_value("reachability", "Unavailable")
+            remote_summary = resolved.headline or resolved.state_label
+        self.network_kv.set_value("reachability", remote_summary)
+
+    def update_alerts(self, alerts: tuple[AlertEvent, ...]) -> None:
+        if not alerts:
+            self.alerts_table.setRowCount(0)
+            self.alerts_badge.set_state("0 alerts", "neutral")
+            self.alerts_card.hide()
+            return
+
+        shown = alerts[:8]
+        has_critical = any(a.severity == "critical" for a in shown)
+        self.alerts_badge.set_state(
+            f"{len(alerts)} alert(s)",
+            "danger" if has_critical else "warning",
+        )
+        self.alerts_table.setRowCount(len(shown))
+        for row, event in enumerate(shown):
+            self.alerts_table.setItem(row, 0, QTableWidgetItem(event.timestamp))
+            self.alerts_table.setItem(row, 1, QTableWidgetItem(event.severity.upper()))
+            self.alerts_table.setItem(row, 2, QTableWidgetItem(event.title))
+            self.alerts_table.setItem(row, 3, QTableWidgetItem(event.message))
+        self.alerts_card.show()

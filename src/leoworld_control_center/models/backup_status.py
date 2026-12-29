@@ -1,4 +1,60 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
+
+
+class BackupVerificationState(StrEnum):
+    """Read-only structural verification state (never claims full restorability)."""
+
+    VERIFIED_STRUCTURE = "verified_structure"
+    INCOMPLETE = "incomplete"
+    UNREADABLE = "unreadable"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class BackupVerificationResult:
+    """Read-only structural verification findings for a single backup snapshot."""
+
+    backup_path: str
+    backup_name: str
+    state: BackupVerificationState = BackupVerificationState.UNKNOWN
+    layout_type: str = "unknown"
+    size_bytes: int | None = None
+    level_dat_status: str = "unchecked"
+    region_status: str = "unchecked"
+    region_file_count: int = 0
+    server_properties_status: str = "unchecked"
+    whitelist_status: str = "unchecked"
+    ops_status: str = "unchecked"
+    auth_metadata_status: str = "unchecked"
+    issues: tuple[str, ...] = field(default_factory=tuple)
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+    summary: str = "Not verified"
+
+
+@dataclass(frozen=True)
+class RestoreCheckItem:
+    """Single item in the read-only restore preflight readiness checklist."""
+
+    key: str
+    label: str
+    status: str  # "pass" | "warning" | "blocked"
+    detail: str
+
+
+@dataclass(frozen=True)
+class RestorePreflightReport:
+    """Complete read-only restore readiness report for a selected snapshot."""
+
+    snapshot_name: str = ""
+    snapshot_path: str = ""
+    target_dir: str = ""
+    readiness_state: str = "blocked"  # "blocked" | "attention" | "ready_for_manual"
+    readiness_label: str = "Blocked"
+    estimated_required_bytes: int | None = None
+    available_bytes: int | None = None
+    checks: tuple[RestoreCheckItem, ...] = field(default_factory=tuple)
+    manual_instructions: str = ""
 
 
 @dataclass(frozen=True)

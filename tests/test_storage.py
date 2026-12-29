@@ -87,5 +87,5 @@ Metadata,DUP: Size:7516192768, Used:5423841280 (72.16%)
 
 
 def test_parse_du_summary():
-    assert parse_du_summary("13735526400\t/home/Leo/Minecraft-Server-Backups\n") == 13735526400
+    assert parse_du_summary("13735526400\t/srv/minecraft/backups\n") == 13735526400
     assert parse_du_summary("") is None

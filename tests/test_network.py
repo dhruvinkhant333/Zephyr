@@ -20,11 +20,11 @@ def test_parse_tailscale_status_json_strips_secrets():
       "BackendState": "Running",
       "TUN": true,
       "AuthURL": "https://secret.example/auth-token",
-      "TailscaleIPs": ["100.93.142.89", "fd7a:115c:a1e0::7601:8efb"],
+      "TailscaleIPs": ["100.64.0.10", "fd00::10"],
       "Self": {
         "PublicKey": "nodekey:secret",
-        "HostName": "paladin",
-        "DNSName": "paladin.tailf8565d.ts.net.",
+        "HostName": "mc-host",
+        "DNSName": "mc-host.example.ts.net.",
         "OS": "linux",
         "Online": true,
         "Relay": "hkg",
@@ -34,9 +34,9 @@ def test_parse_tailscale_status_json_strips_secrets():
         "nodekey:peer1": {
           "PublicKey": "nodekey:peer1",
           "HostName": "laptop",
-          "DNSName": "laptop.tailf8565d.ts.net.",
+          "DNSName": "laptop.example.ts.net.",
           "OS": "linux",
-          "TailscaleIPs": ["100.93.142.10"],
+          "TailscaleIPs": ["100.64.0.11"],
           "Online": true,
           "Addrs": ["198.51.100.2:41641"]
         }
@@ -46,9 +46,9 @@ def test_parse_tailscale_status_json_strips_secrets():
     parsed = parse_tailscale_status_json(raw)
     assert parsed["backend_state"] == "Running"
     assert parsed["tun_active"] is True
-    assert parsed["self_hostname"] == "paladin"
-    assert parsed["self_dns_name"] == "paladin.tailf8565d.ts.net"
-    assert parsed["tailscale_ips"] == ("100.93.142.89", "fd7a:115c:a1e0::7601:8efb")
+    assert parsed["self_hostname"] == "mc-host"
+    assert parsed["self_dns_name"] == "mc-host.example.ts.net"
+    assert parsed["tailscale_ips"] == ("100.64.0.10", "fd00::10")
     assert parsed["online"] is True
     assert parsed["relay"] == "hkg"
 
@@ -89,7 +89,7 @@ def test_assess_remote_reachability_distinguishes_loopback_from_tailnet():
         listening=True,
         bind_addresses=("127.0.0.1:25565",),
         tailscale_running=True,
-        tailscale_ips=("100.93.142.89",),
+        tailscale_ips=("100.64.0.10",),
     )
     assert reachable is False
     assert "loopback" in summary.lower()
@@ -99,7 +99,7 @@ def test_assess_remote_reachability_distinguishes_loopback_from_tailnet():
         listening=True,
         bind_addresses=("0.0.0.0:25565",),
         tailscale_running=True,
-        tailscale_ips=("100.93.142.89",),
+        tailscale_ips=("100.64.0.10",),
     )
     assert reachable_all is True
     assert "non-loopback" in summary_all.lower()
@@ -120,7 +120,7 @@ def test_parse_tailscale_serve_and_firewalld_zones():
     assert "25565" in desc
 
     state, zones = parse_firewalld_zones(
-        "FedoraWorkstation\n  interfaces: wlp0s20f3\n"
+        "FedoraWorkstation\n  interfaces: eth0\n"
     )
     assert state == "running"
-    assert "FedoraWorkstation (wlp0s20f3)" in zones
+    assert "FedoraWorkstation (eth0)" in zones

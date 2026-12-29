@@ -9,9 +9,12 @@ from PySide6.QtWidgets import (
 
 from leoworld_control_center.core.process import format_bytes
 from leoworld_control_center.models.backup_status import (
+    BackupEntry,
     BackupInventory,
     BackupServiceStatus,
     BackupTimerStatus,
+    BackupVerificationResult,
+    BackupVerificationState,
 )
 from leoworld_control_center.ui.components import (
     Card,
@@ -27,25 +30,53 @@ from leoworld_control_center.ui.pages.helpers import (
 )
 
 
+def verification_label_and_tone(
+    state: BackupVerificationState,
+) -> tuple[str, str]:
+    return {
+        BackupVerificationState.VERIFIED_STRUCTURE: ("Verified Structure", "success"),
+        BackupVerificationState.INCOMPLETE: ("Incomplete", "warning"),
+        BackupVerificationState.UNREADABLE: ("Unreadable", "danger"),
+        BackupVerificationState.UNKNOWN: ("Unknown", "neutral"),
+    }.get(state, ("Unknown", "neutral"))
+
+
 class BackupsPage(BasePage):
-    """Read-only status and inventory for the existing LeoWorld backup system."""
+    """Read-only status, inventory, and structural verification for LeoWorld backups."""
 
     refresh_requested = Signal()
+    verify_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
             "Backups",
-            "Read-only status and snapshot inventory for existing systemd backup units.",
+            "Read-only status, snapshot inventory, and structural integrity checks for existing backup units.",
             parent,
         )
 
+        self._entries: tuple[BackupEntry, ...] = ()
+        self._verifications: dict[str, BackupVerificationResult] = {}
+
+        self.verify_button = QPushButton("Verify Snapshots")
+        self.verify_button.setAccessibleName("Verify backup snapshots")
+        self.verify_button.setAccessibleDescription(
+            "Run read-only structural checks on discovered backup snapshots."
+        )
+        self.verify_button.clicked.connect(self.verify_requested.emit)
+        self.header.add_action(self.verify_button)
+
         self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setAccessibleName("Refresh backup status and inventory")
+        self.refresh_button.setAccessibleDescription(
+            "Reload backup timer, backup service, and snapshot directory inventory."
+        )
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
         notice = InfoBanner(
             "Read-only inspection: uses existing `leoworld-backup.timer` and `leoworld-backup.service`. "
-            "Retention (7 daily, 4 weekly) is never modified and no backups are triggered or deleted.",
+            "Retention (7 daily, 4 weekly) is never modified, no backups are triggered or deleted, and "
+            "verified structure does not guarantee live world bootability.",
             "info",
         )
         self.page_layout.addWidget(notice)
@@ -113,18 +144,50 @@ class BackupsPage(BasePage):
         self.table = QTableWidget()
         configure_readonly_table(
             self.table,
-            ["Backup Name", "Category", "Timestamp", "Size", "World Data"],
+            [
+                "Backup Name",
+                "Category",
+                "Timestamp",
+                "Size",
+                "Structure Verification",
+                "Notes",
+            ],
         )
-        self.table.setMinimumHeight(220)
+        self.table.setAccessibleName("Backup inventory table")
+        self.table.setAccessibleDescription(
+            "Read-only list of discovered backup snapshots; select a row to view structural checks."
+        )
+        self.table.setMinimumHeight(210)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.inventory_card.body_layout.addWidget(self.table)
-
         self.page_layout.addWidget(self.inventory_card)
+
+        self.verify_badge = StatusBadge("Select Snapshot", "neutral")
+        self.verify_card = Card(
+            "SNAPSHOT STRUCTURAL VERIFICATION (READ-ONLY)",
+            accessory=self.verify_badge,
+        )
+        self.verify_kv = KeyValueGrid()
+        self.verify_kv.add_row("snapshot", "Selected Snapshot", "Select a snapshot above")
+        self.verify_kv.add_row("layout", "Detected Layout", "—")
+        self.verify_kv.add_row("level", "world/level.dat", "—")
+        self.verify_kv.add_row("region", "world/region/", "—")
+        self.verify_kv.add_row("props", "server.properties", "—")
+        self.verify_kv.add_row("lists", "whitelist.json / ops.json", "—")
+        self.verify_kv.add_row("auth", "offline-utils-auth.json (metadata-only)", "—")
+        self.verify_kv.add_row("scope", "Verification Scope", "Structural inspection only; does not guarantee full restorability.")
+        self.verify_card.body_layout.addWidget(self.verify_kv)
+        self.page_layout.addWidget(self.verify_card)
 
         self.runs_card = Card("BACKUP SERVICE HISTORY (READ-ONLY JOURNAL)")
         self.runs_table = QTableWidget()
         configure_readonly_table(
             self.runs_table,
             ["Timestamp", "Status", "Reported Size", "Summary"],
+        )
+        self.runs_table.setAccessibleName("Backup service history table")
+        self.runs_table.setAccessibleDescription(
+            "Read-only history of recent automated backup service executions from systemd journal."
         )
         self.runs_table.setMinimumHeight(170)
         self.runs_card.body_layout.addWidget(self.runs_table)
@@ -159,6 +222,11 @@ class BackupsPage(BasePage):
         self.service_kv.set_value("result", res_text)
 
     def update_inventory(self, inventory: BackupInventory) -> None:
+        self._entries = inventory.entries
+        valid_paths = {e.path for e in inventory.entries}
+        self._verifications = {
+            k: v for k, v in self._verifications.items() if k in valid_paths
+        }
         script_state = "Present" if inventory.script_exists else "Missing"
         self.service_kv.set_value(
             "script", f"{inventory.script_path} ({script_state})"
@@ -171,14 +239,7 @@ class BackupsPage(BasePage):
         self.used_tile.set_value(format_bytes(inventory.total_size_bytes))
         self.avail_tile.set_value(format_bytes(inventory.available_bytes))
 
-        self.table.setRowCount(len(inventory.entries))
-        for row, entry in enumerate(inventory.entries):
-            self.table.setItem(row, 0, QTableWidgetItem(entry.name))
-            self.table.setItem(row, 1, QTableWidgetItem(entry.category))
-            self.table.setItem(row, 2, QTableWidgetItem(entry.timestamp_display))
-            self.table.setItem(row, 3, QTableWidgetItem(format_bytes(entry.size_bytes)))
-            world_text = "level.dat present" if entry.has_world_level else "Directory"
-            self.table.setItem(row, 4, QTableWidgetItem(world_text))
+        self._render_entries_table()
 
         if inventory.health is not None:
             h = inventory.health
@@ -206,6 +267,16 @@ class BackupsPage(BasePage):
                 format_bytes(h.average_size_bytes),
                 h.size_trend_text,
             )
+        else:
+            self.health_badge.set_state("Unavailable", "neutral")
+            self.health_banner.set_message(
+                inventory.error or "Backup inventory is unavailable.",
+                "warning",
+            )
+            self.health_kv.set_value("counts", "—")
+            self.health_kv.set_value("range", "—")
+            self.health_kv.set_value("sizes", "—")
+            self.trend_tile.set_value("—", "Unavailable")
 
         self.runs_table.setRowCount(len(inventory.recent_runs))
         for row, run in enumerate(inventory.recent_runs):
@@ -213,3 +284,76 @@ class BackupsPage(BasePage):
             self.runs_table.setItem(row, 1, QTableWidgetItem(run.status))
             self.runs_table.setItem(row, 2, QTableWidgetItem(run.reported_size or "—"))
             self.runs_table.setItem(row, 3, QTableWidgetItem(run.summary))
+
+    def update_verifications(
+        self, verifications: dict[str, BackupVerificationResult]
+    ) -> None:
+        self._verifications = dict(verifications)
+        self._render_entries_table()
+
+    def _render_entries_table(self) -> None:
+        current_row = self.table.currentRow()
+        self.table.setRowCount(len(self._entries))
+        for row, entry in enumerate(self._entries):
+            self.table.setItem(row, 0, QTableWidgetItem(entry.name))
+            self.table.setItem(row, 1, QTableWidgetItem(entry.category))
+            self.table.setItem(row, 2, QTableWidgetItem(entry.timestamp_display))
+            self.table.setItem(row, 3, QTableWidgetItem(format_bytes(entry.size_bytes)))
+
+            ver = self._verifications.get(entry.path)
+            if ver is not None:
+                v_label, _tone = verification_label_and_tone(ver.state)
+                notes = ver.summary
+            else:
+                v_label = "level.dat present" if entry.has_world_level else "Not verified"
+                notes = "Click Verify Snapshots to inspect full structure"
+            self.table.setItem(row, 4, QTableWidgetItem(v_label))
+            self.table.setItem(row, 5, QTableWidgetItem(notes))
+
+        if self._entries:
+            target_row = current_row if 0 <= current_row < len(self._entries) else 0
+            self.table.selectRow(target_row)
+            self._show_verification(self._entries[target_row])
+        else:
+            self._show_verification(None)
+
+    def _on_selection_changed(self) -> None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._entries):
+            self._show_verification(self._entries[row])
+        else:
+            self._show_verification(None)
+
+    def _show_verification(self, entry: BackupEntry | None) -> None:
+        if entry is None:
+            self.verify_badge.set_state("None", "neutral")
+            self.verify_kv.set_value("snapshot", "No snapshot selected")
+            for k in ("layout", "level", "region", "props", "lists", "auth"):
+                self.verify_kv.set_value(k, "—")
+            return
+
+        ver = self._verifications.get(entry.path)
+        if ver is None:
+            self.verify_badge.set_state("Not Verified", "neutral")
+            self.verify_kv.set_value("snapshot", entry.name)
+            self.verify_kv.set_value("layout", "Pending structural inspection")
+            self.verify_kv.set_value(
+                "level",
+                "level.dat detected" if entry.has_world_level else "Not yet checked",
+            )
+            for k in ("region", "props", "lists", "auth"):
+                self.verify_kv.set_value(k, "Pending")
+            return
+
+        v_label, v_tone = verification_label_and_tone(ver.state)
+        self.verify_badge.set_state(v_label, v_tone)
+        self.verify_kv.set_value("snapshot", f"{entry.name} ({format_bytes(entry.size_bytes)})")
+        self.verify_kv.set_value("layout", ver.layout_type)
+        self.verify_kv.set_value("level", ver.level_dat_status)
+        self.verify_kv.set_value("region", ver.region_status)
+        self.verify_kv.set_value("props", ver.server_properties_status)
+        self.verify_kv.set_value(
+            "lists",
+            f"whitelist: {ver.whitelist_status} · ops: {ver.ops_status}",
+        )
+        self.verify_kv.set_value("auth", ver.auth_metadata_status)

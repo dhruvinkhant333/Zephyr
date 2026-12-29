@@ -102,13 +102,24 @@ def parse_slp_response(payload: bytes) -> dict[str, object] | None:
 
     online = players.get("online")
     max_p = players.get("max")
-
-    return {
+    result: dict[str, object] = {
         "players_online": int(online) if isinstance(online, int) else None,
         "players_max": int(max_p) if isinstance(max_p, int) else None,
         "slp_version": str(version.get("name", "") or ""),
         "slp_motd": _extract_motd(data.get("description")),
     }
+    raw_sample = players.get("sample")
+    if isinstance(raw_sample, list):
+        sample: list[tuple[str, str]] = []
+        for entry in raw_sample[:64]:
+            if isinstance(entry, dict):
+                name = str(entry.get("name", "") or "").strip()
+                uid = str(entry.get("id", "") or "").strip()
+                if name:
+                    sample.append((name, uid))
+        result["players_sample"] = tuple(sample)
+
+    return result
 
 
 def parse_ps_output(output: str) -> dict[str, object]:
@@ -232,6 +243,11 @@ class ServerDiagnosticsService(QObject):
                 ),
                 slp_available=slp_avail if should_slp else False,
                 slp_note=str(state["slp_note"] or ""),
+                players_sample=(
+                    slp_data.get("players_sample", ())
+                    if isinstance(slp_data, dict)
+                    else ()
+                ),  # type: ignore[arg-type]
             )
             self.diagnostics_received.emit(health)
 

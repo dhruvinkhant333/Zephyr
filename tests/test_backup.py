@@ -182,10 +182,10 @@ def test_format_bytes():
 
 def test_parse_backup_journal_and_compute_health():
     journal = (
-        "2026-12-11T15:45:22+05:30 paladin systemd[2150]: Starting leoworld-backup.service - Create verified LeoWorld backup...\n"
-        "2026-12-11T15:45:23+05:30 paladin leoworld-backup[93917]: ===== BACKUP SUCCESS =====\n"
-        "2026-12-11T15:45:23+05:30 paladin leoworld-backup[93956]: 2.3G        /home/Leo/Minecraft-Server-Backups/automated/daily/20261211-154523/server\n"
-        "2026-12-11T15:45:23+05:30 paladin systemd[2150]: Finished leoworld-backup.service - Create verified LeoWorld backup.\n"
+        "2026-12-11T15:45:22+05:30 mc-host systemd[2150]: Starting leoworld-backup.service - Create verified LeoWorld backup...\n"
+        "2026-12-11T15:45:23+05:30 mc-host leoworld-backup[93917]: ===== BACKUP SUCCESS =====\n"
+        "2026-12-11T15:45:23+05:30 mc-host leoworld-backup[93956]: 2.3G        /srv/minecraft/backups/automated/daily/20261211-154523/server\n"
+        "2026-12-11T15:45:23+05:30 mc-host systemd[2150]: Finished leoworld-backup.service - Create verified LeoWorld backup.\n"
     )
     runs = parse_backup_journal(journal)
     assert len(runs) == 1
