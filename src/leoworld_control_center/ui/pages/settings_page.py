@@ -7,14 +7,30 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPushButton,
+    QSpinBox,
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.server_config import ServerConfigInfo
+from leoworld_control_center.models.config_edits import (
+    MAX_MAX_PLAYERS,
+    MAX_SIMULATION_DISTANCE,
+    MAX_VIEW_DISTANCE,
+    MIN_MAX_PLAYERS,
+    MIN_SIMULATION_DISTANCE,
+    MIN_VIEW_DISTANCE,
+    VALID_DIFFICULTIES,
+    SafeServerTuning,
+)
 from leoworld_control_center.models.settings import (
+    HARDWARE_PROFILE_LABELS,
     VALID_CPU_CRIT_THRESHOLDS,
     VALID_CPU_WARN_THRESHOLDS,
+    VALID_HARDWARE_PROFILES,
+    VALID_HOST_RAM_WARN_GIB,
     VALID_LOG_LIMITS,
     VALID_MEM_CRIT_MIB,
     VALID_MEM_WARN_MIB,
@@ -23,6 +39,7 @@ from leoworld_control_center.models.settings import (
     VALID_REFRESH_INTERVALS,
     VALID_SUSTAINED_SAMPLES,
     VALID_THEMES,
+    VALID_UI_MODES,
     AppSettings,
 )
 from leoworld_control_center.ui.components import Card, InfoBanner, KeyValueGrid
@@ -31,15 +48,17 @@ from leoworld_control_center.ui.styles.theme import THEMES
 
 
 class SettingsPage(BasePage):
-    """Local application preferences and runtime diagnostics."""
+    """Local application preferences, Host+Play presets, safe tuning, and diagnostics."""
 
     settings_submitted = Signal(object)
     reset_requested = Signal()
+    tuning_apply_requested = Signal(object)
+    laptop_preset_requested = Signal()
 
     def __init__(self, config_path: str = "", parent=None):
         super().__init__(
             "Settings",
-            "Configure interface preferences and inspect local application diagnostics.",
+            "Configure Host+Play mode, presets, safe server tuning, and preferences.",
             parent,
         )
 
@@ -48,6 +67,153 @@ class SettingsPage(BasePage):
         self.status_banner = InfoBanner("", "success")
         self.status_banner.hide()
         self.page_layout.addWidget(self.status_banner)
+
+        host_card = Card("HOST+PLAY MODE & PRESETS")
+        host_form = QFormLayout()
+        host_form.setContentsMargins(0, 0, 0, 0)
+        host_form.setSpacing(12)
+        host_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.ui_mode_combo = QComboBox()
+        self.ui_mode_combo.setAccessibleName("Interface mode")
+        self.ui_mode_combo.setAccessibleDescription(
+            "Choose between Simple Mode (Play Hub, Players, Backups, Settings) and Advanced Mode (all diagnostic tabs)."
+        )
+        ui_mode_labels = {
+            "simple": "Simple Mode (Play Hub)",
+            "advanced": "Advanced Mode (All Diagnostics)",
+        }
+        for key in VALID_UI_MODES:
+            self.ui_mode_combo.addItem(ui_mode_labels[key], key)
+        self.ui_mode_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.hardware_profile_combo = QComboBox()
+        self.hardware_profile_combo.setAccessibleName("Hardware profile preset")
+        self.hardware_profile_combo.setAccessibleDescription(
+            "Select the hardware profile used for Host+Play player-count warnings and presets."
+        )
+        for key in VALID_HARDWARE_PROFILES:
+            self.hardware_profile_combo.addItem(HARDWARE_PROFILE_LABELS[key], key)
+        self.hardware_profile_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.host_ram_warn_combo = QComboBox()
+        self.host_ram_warn_combo.setAccessibleName("Host RAM warning threshold")
+        self.host_ram_warn_combo.setAccessibleDescription(
+            "Warn before starting the server if available host RAM drops below this GiB threshold."
+        )
+        for gib in VALID_HOST_RAM_WARN_GIB:
+            self.host_ram_warn_combo.addItem(f"{gib} GiB free minimum", gib)
+        self.host_ram_warn_combo.currentIndexChanged.connect(self._emit_settings)
+
+        host_form.addRow("Navigation Mode", self.ui_mode_combo)
+        host_form.addRow("Hardware Preset", self.hardware_profile_combo)
+        host_form.addRow("Pre-Start RAM Warning", self.host_ram_warn_combo)
+        host_card.body_layout.addLayout(host_form)
+        self.page_layout.addWidget(host_card)
+
+        tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
+        tuning_note = QLabel(
+            "Changes show a diff preview, require confirmation, create a .pre-change backup, "
+            "and write atomically. server-ip and authentication files are never modified."
+        )
+        tuning_note.setObjectName("muted")
+        tuning_note.setWordWrap(True)
+        tuning_card.body_layout.addWidget(tuning_note)
+
+        tuning_form = QFormLayout()
+        tuning_form.setContentsMargins(0, 0, 0, 0)
+        tuning_form.setSpacing(10)
+        tuning_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.tuning_max_players_spin = QSpinBox()
+        self.tuning_max_players_spin.setRange(MIN_MAX_PLAYERS, MAX_MAX_PLAYERS)
+        self.tuning_max_players_spin.setValue(8)
+        self.tuning_max_players_spin.setAccessibleName("Max players")
+        self.tuning_max_players_spin.setAccessibleDescription(
+            "Maximum player slots for server.properties (1-100; warns above 8 on Host+Play Laptop)."
+        )
+
+        self.tuning_view_dist_spin = QSpinBox()
+        self.tuning_view_dist_spin.setRange(MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE)
+        self.tuning_view_dist_spin.setValue(8)
+        self.tuning_view_dist_spin.setAccessibleName("View distance")
+        self.tuning_view_dist_spin.setAccessibleDescription(
+            "Chunk view distance in server.properties (4-16)."
+        )
+
+        self.tuning_sim_dist_spin = QSpinBox()
+        self.tuning_sim_dist_spin.setRange(MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE)
+        self.tuning_sim_dist_spin.setValue(6)
+        self.tuning_sim_dist_spin.setAccessibleName("Simulation distance")
+        self.tuning_sim_dist_spin.setAccessibleDescription(
+            "Chunk simulation distance in server.properties (4-12)."
+        )
+
+        self.tuning_difficulty_combo = QComboBox()
+        self.tuning_difficulty_combo.setAccessibleName("Game difficulty")
+        self.tuning_difficulty_combo.setAccessibleDescription(
+            "Minecraft game difficulty stored in server.properties."
+        )
+        for diff in VALID_DIFFICULTIES:
+            self.tuning_difficulty_combo.addItem(diff.title(), diff)
+
+        self.tuning_whitelist_check = QCheckBox("Require whitelist (white-list=true)")
+        self.tuning_whitelist_check.setAccessibleName("Require server whitelist")
+        self.tuning_whitelist_check.setAccessibleDescription(
+            "Enable or disable white-list enforcement in server.properties."
+        )
+
+        self.tuning_enforce_wl_check = QCheckBox(
+            "Enforce whitelist immediately (enforce-whitelist=true)"
+        )
+        self.tuning_enforce_wl_check.setAccessibleName("Enforce whitelist immediately")
+        self.tuning_enforce_wl_check.setAccessibleDescription(
+            "Kick non-whitelisted players immediately when the whitelist reloads."
+        )
+
+        tuning_form.addRow("Max Players", self.tuning_max_players_spin)
+        tuning_form.addRow("View Distance (chunks)", self.tuning_view_dist_spin)
+        tuning_form.addRow("Simulation Distance (chunks)", self.tuning_sim_dist_spin)
+        tuning_form.addRow("Difficulty", self.tuning_difficulty_combo)
+        tuning_form.addRow("Whitelist", self.tuning_whitelist_check)
+        tuning_form.addRow("", self.tuning_enforce_wl_check)
+        tuning_card.body_layout.addLayout(tuning_form)
+
+        tuning_actions = QHBoxLayout()
+        tuning_actions.setSpacing(10)
+        self.apply_laptop_preset_button = QPushButton(
+            "Apply Laptop Host+Play Preset (5-8 Players)"
+        )
+        self.apply_laptop_preset_button.setAccessibleName(
+            "Apply Laptop Host+Play Preset"
+        )
+        self.apply_laptop_preset_button.setAccessibleDescription(
+            "Preview and apply recommended max-players=8, view-distance=8, simulation-distance=6."
+        )
+        self.apply_laptop_preset_button.clicked.connect(
+            self.laptop_preset_requested.emit
+        )
+
+        self.apply_tuning_button = QPushButton("Preview & Apply Tuning")
+        self.apply_tuning_button.setProperty("variant", "primary")
+        self.apply_tuning_button.setAccessibleName("Preview and apply server tuning")
+        self.apply_tuning_button.setAccessibleDescription(
+            "Review diff and confirm safe server.properties tuning changes."
+        )
+        self.apply_tuning_button.clicked.connect(self._emit_tuning_request)
+
+        tuning_actions.addWidget(self.apply_laptop_preset_button)
+        tuning_actions.addWidget(self.apply_tuning_button)
+        tuning_actions.addStretch()
+        tuning_card.body_layout.addLayout(tuning_actions)
+
+        self.tuning_status_label = QLabel(
+            "Restart required after applying server.properties changes."
+        )
+        self.tuning_status_label.setObjectName("muted")
+        self.tuning_status_label.setWordWrap(True)
+        tuning_card.body_layout.addWidget(self.tuning_status_label)
+        self.page_layout.addWidget(tuning_card)
 
         pref_card = Card("APPLICATION PREFERENCES")
         form = QFormLayout()
@@ -336,6 +502,9 @@ class SettingsPage(BasePage):
             self.owner_username_edit.setText(settings.owner_minecraft_username)
 
             for combo, val in (
+                (self.ui_mode_combo, settings.ui_mode),
+                (self.hardware_profile_combo, settings.hardware_profile),
+                (self.host_ram_warn_combo, settings.host_ram_warn_gib),
                 (self.perf_limit_combo, settings.perf_history_max_samples),
                 (self.cpu_warn_combo, settings.perf_cpu_warn_percent),
                 (self.cpu_crit_combo, settings.perf_cpu_crit_percent),
@@ -365,11 +534,57 @@ class SettingsPage(BasePage):
         self.status_banner.set_message(message, tone)
         self.status_banner.show()
 
+    def update_server_config(self, config: ServerConfigInfo) -> None:
+        if not config.exists:
+            self.tuning_status_label.setText(
+                "server.properties not found; safe tuning controls require an existing server directory."
+            )
+            return
+        if config.max_players.isdigit():
+            val = max(MIN_MAX_PLAYERS, min(int(config.max_players), MAX_MAX_PLAYERS))
+            self.tuning_max_players_spin.setValue(val)
+        if config.view_distance.isdigit():
+            val = max(MIN_VIEW_DISTANCE, min(int(config.view_distance), MAX_VIEW_DISTANCE))
+            self.tuning_view_dist_spin.setValue(val)
+        if config.simulation_distance.isdigit():
+            val = max(
+                MIN_SIMULATION_DISTANCE,
+                min(int(config.simulation_distance), MAX_SIMULATION_DISTANCE),
+            )
+            self.tuning_sim_dist_spin.setValue(val)
+        if config.difficulty:
+            idx = self.tuning_difficulty_combo.findData(config.difficulty.strip().lower())
+            if idx >= 0:
+                self.tuning_difficulty_combo.setCurrentIndex(idx)
+        if config.whitelist is not None:
+            self.tuning_whitelist_check.setChecked(config.whitelist)
+        if config.enforce_whitelist is not None:
+            self.tuning_enforce_wl_check.setChecked(config.enforce_whitelist)
+        self.tuning_status_label.setText(
+            "Current values loaded from server.properties. Restart required after applying changes."
+        )
+
+    def _emit_tuning_request(self) -> None:
+        tuning = SafeServerTuning(
+            max_players=self.tuning_max_players_spin.value(),
+            view_distance=self.tuning_view_dist_spin.value(),
+            simulation_distance=self.tuning_sim_dist_spin.value(),
+            difficulty=str(self.tuning_difficulty_combo.currentData() or "normal"),
+            white_list=self.tuning_whitelist_check.isChecked(),
+            enforce_whitelist=self.tuning_enforce_wl_check.isChecked(),
+        )
+        self.tuning_apply_requested.emit(tuning)
+
     def _emit_settings(self) -> None:
         if self._updating_widgets:
             return
         settings = AppSettings.from_mapping({
             "theme": str(self.theme_combo.currentData() or "obsidian"),
+            "ui_mode": str(self.ui_mode_combo.currentData() or "simple"),
+            "hardware_profile": str(
+                self.hardware_profile_combo.currentData() or "laptop_host_play"
+            ),
+            "host_ram_warn_gib": int(self.host_ram_warn_combo.currentData() or 4),
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),
             "log_auto_follow": self.auto_follow_check.isChecked(),

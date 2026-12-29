@@ -3,6 +3,7 @@ import sys
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -13,6 +14,10 @@ from PySide6.QtWidgets import (
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.host_resources import (
+    DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES,
+    evaluate_host_play_headroom,
+)
 from leoworld_control_center.core.process import format_bytes
 from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
@@ -32,15 +37,19 @@ from leoworld_control_center.models.diagnostics import (
     StorageStatus,
 )
 from leoworld_control_center.models.performance import (
+    HostMemoryStatus,
+    HostPlayHeadroomStatus,
     OverloadSeverity,
     PerformanceSnapshot,
 )
 from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
 from leoworld_control_center.models.server_status import (
     ServerProcessHealth,
+    ServerReadiness,
     ServerStatus,
     format_duration_seconds,
 )
+from leoworld_control_center.models.settings import HARDWARE_PROFILE_LABELS
 from leoworld_control_center.ui.components import (
     Card,
     InfoBanner,
@@ -55,19 +64,36 @@ from leoworld_control_center.ui.pages.helpers import (
 )
 
 
+READINESS_DISPLAY: dict[ServerReadiness, tuple[str, str]] = {
+    ServerReadiness.STOPPED: ("Stopped", "neutral"),
+    ServerReadiness.STARTING_LOADING_WORLD: ("Loading World...", "warning"),
+    ServerReadiness.READY_FOR_PLAYERS: ("Ready for Players", "success"),
+    ServerReadiness.STOPPING: ("Stopping...", "warning"),
+    ServerReadiness.FAILED: ("Failed", "danger"),
+    ServerReadiness.UNKNOWN: ("Unknown", "neutral"),
+}
+
+
 class OverviewPage(BasePage):
-    """Unified dashboard summarizing server, backups, storage, and network."""
+    """Host+Play Session Hub summarizing server readiness, host RAM, join address, and health."""
 
     refresh_requested = Signal()
     control_requested = Signal(str)
     clear_alerts_requested = Signal()
+    join_address_copied = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(
             "Overview",
-            "Live status across the existing LeoWorld server and host infrastructure.",
+            "Host+Play Session Hub for server readiness, free RAM, join address, and host health.",
             parent,
         )
+
+        self._join_address = "127.0.0.1:25565"
+        self._join_mode = "Local-Only"
+        self._server_port = "25565"
+        self._remote_access: RemoteAccessAssessment | None = None
+        self._host_ram_warn_bytes = DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh dashboard")
@@ -77,12 +103,59 @@ class OverviewPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        self.server_badge = StatusBadge("Checking", "neutral")
-        self.server_card = Card("MINECRAFT SERVER", accessory=self.server_badge)
+        self.server_badge = StatusBadge("Unknown", "neutral")
+        self.server_card = Card("PLAY SESSION HUB", accessory=self.server_badge)
 
-        self.server_state_label = QLabel("Checking service...")
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        self.server_state_label = QLabel("Unknown")
         self.server_state_label.setObjectName("metric")
-        self.server_card.body_layout.addWidget(self.server_state_label)
+        top_row.addWidget(self.server_state_label)
+        top_row.addStretch()
+
+        self.hardware_preset_badge = StatusBadge(
+            HARDWARE_PROFILE_LABELS["laptop_host_play"], "info"
+        )
+        self.hardware_preset_badge.setAccessibleName("Active hardware preset")
+        self.hardware_preset_badge.setAccessibleDescription(
+            "Currently selected Host+Play hardware profile preset."
+        )
+        top_row.addWidget(self.hardware_preset_badge)
+
+        self.host_ram_badge = StatusBadge("RAM Checking", "neutral")
+        self.host_ram_badge.setAccessibleName("Host RAM headroom status")
+        self.host_ram_badge.setAccessibleDescription(
+            "Indicates whether free host RAM provides sufficient headroom for hosting and playing."
+        )
+        top_row.addWidget(self.host_ram_badge)
+        self.server_card.body_layout.addLayout(top_row)
+
+        join_row = QHBoxLayout()
+        join_row.setSpacing(10)
+        join_title = QLabel("Join Address:")
+        join_title.setObjectName("muted")
+        self.join_address_label = QLabel(self._join_address)
+        self.join_address_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.join_mode_badge = StatusBadge("Local-Only", "neutral")
+        self.join_mode_badge.setAccessibleName("Join address visibility mode")
+        self.join_mode_badge.setAccessibleDescription(
+            "Indicates whether the join address is local-only or exposed privately via Tailscale Serve."
+        )
+        self.copy_join_button = QPushButton("Copy Join Address")
+        self.copy_join_button.setAccessibleName("Copy join address")
+        self.copy_join_button.setAccessibleDescription(
+            "Copy the verified Tailscale join address when configured, or 127.0.0.1 loopback address otherwise."
+        )
+        self.copy_join_button.clicked.connect(self._copy_join_address)
+
+        join_row.addWidget(join_title)
+        join_row.addWidget(self.join_address_label)
+        join_row.addWidget(self.join_mode_badge)
+        join_row.addStretch()
+        join_row.addWidget(self.copy_join_button)
+        self.server_card.body_layout.addLayout(join_row)
 
         self.server_kv = KeyValueGrid()
         self.server_kv.add_row("unit", "Systemd Unit", "leoworld-26.4.service")
@@ -99,10 +172,12 @@ class OverviewPage(BasePage):
         self.memory_tile = MetricTile("MEMORY", "—")
         self.cpu_tile = MetricTile("CPU / THREADS", "—")
         self.players_tile = MetricTile("PLAYERS", "—")
+        self.host_ram_tile = MetricTile("HOST FREE RAM", "—", "Checking /proc/meminfo")
         health_strip.addWidget(self.uptime_tile, 0, 0)
         health_strip.addWidget(self.memory_tile, 0, 1)
         health_strip.addWidget(self.cpu_tile, 0, 2)
         health_strip.addWidget(self.players_tile, 0, 3)
+        health_strip.addWidget(self.host_ram_tile, 0, 4)
         self.server_card.body_layout.addLayout(health_strip)
 
         self.auth_banner = InfoBanner("", "warning")
@@ -115,13 +190,13 @@ class OverviewPage(BasePage):
 
         controls = QHBoxLayout()
         controls.setSpacing(10)
-        self.start_button = QPushButton("Start")
+        self.start_button = QPushButton("Start Session")
         self.start_button.setAccessibleName("Start Minecraft server")
         self.start_button.setAccessibleDescription(
-            "Prompt for confirmation and start the managed Minecraft server service."
+            "Check host RAM headroom, prompt for confirmation, and start the managed Minecraft server service."
         )
         self.start_button.setProperty("variant", "primary")
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = QPushButton("Stop Session")
         self.stop_button.setAccessibleName("Stop Minecraft server")
         self.stop_button.setAccessibleDescription(
             "Prompt for confirmation and stop the managed Minecraft server service."
@@ -249,14 +324,87 @@ class OverviewPage(BasePage):
 
         return qVersion()
 
+    def _copy_join_address(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._join_address)
+        self.join_address_copied.emit(self._join_address)
+
+    def _refresh_join_address(self) -> None:
+        if (
+            self._remote_access is not None
+            and self._remote_access.state
+            == RemoteAccessState.PRIVATE_TAILNET_CONFIGURED
+            and self._remote_access.tailnet_endpoint
+        ):
+            self._join_address = self._remote_access.tailnet_endpoint
+            self._join_mode = "Private Tailnet"
+            self.join_mode_badge.set_state("Private Tailnet", "success")
+        else:
+            self._join_address = f"127.0.0.1:{self._server_port}"
+            self._join_mode = "Local-Only"
+            self.join_mode_badge.set_state("Local-Only", "neutral")
+        self.join_address_label.setText(self._join_address)
+
+    def set_hardware_profile(self, profile: str, host_ram_warn_gib: int = 4) -> None:
+        label = HARDWARE_PROFILE_LABELS.get(
+            profile, HARDWARE_PROFILE_LABELS["laptop_host_play"]
+        )
+        tone = "info" if profile == "laptop_host_play" else "neutral"
+        self.hardware_preset_badge.set_state(label, tone)
+        self._host_ram_warn_bytes = max(1, int(host_ram_warn_gib)) * 1024 ** 3
+
+    def update_readiness(self, readiness: ServerReadiness) -> None:
+        label, tone = READINESS_DISPLAY.get(readiness, ("Unknown", "neutral"))
+        self.server_state_label.setText(label)
+        self.server_badge.set_state(label, tone)
+
+    def update_host_memory(
+        self,
+        memory: HostMemoryStatus,
+        headroom: HostPlayHeadroomStatus | None = None,
+    ) -> None:
+        resolved = headroom or evaluate_host_play_headroom(
+            memory, min_available_bytes=self._host_ram_warn_bytes
+        )
+        if not memory.is_available:
+            self.host_ram_tile.set_value("Unavailable", memory.error or "No /proc/meminfo")
+            self.host_ram_badge.set_state("RAM Unknown", "neutral")
+            return
+
+        avail_gib = memory.available_gib or 0.0
+        total_gib = memory.total_gib or 0.0
+        self.host_ram_tile.set_value(f"{avail_gib:.2f} / {total_gib:.2f} GiB")
+
+        if resolved.sufficient is False:
+            self.host_ram_badge.set_state(
+                f"Low RAM ({avail_gib:.1f} GiB free)", "danger"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Close heavy apps before start",
+            )
+        elif (
+            memory.available_bytes is not None
+            and memory.available_bytes < resolved.min_available_bytes + 2 * 1024 ** 3
+        ):
+            self.host_ram_badge.set_state(
+                f"Moderate RAM ({avail_gib:.1f} GiB free)", "warning"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Near Host+Play threshold",
+            )
+        else:
+            self.host_ram_badge.set_state(
+                f"RAM OK ({avail_gib:.1f} GiB free)", "success"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Good Host+Play headroom",
+            )
+
     def update_server(self, status: ServerStatus) -> None:
-        self.server_state_label.setText(
-            f"{status.active_state.upper()}  ·  {status.sub_state}"
-        )
-        self.server_badge.set_state(
-            status.active_state.upper(),
-            systemd_tone(status.active_state),
-        )
         self.server_kv.set_value("unit", status.unit_name)
         self.server_kv.set_value("pid", status.display_pid)
         self.server_kv.set_value("started", status.display_started)
@@ -370,8 +518,10 @@ class OverviewPage(BasePage):
             return
 
         ip = config.server_ip or "0.0.0.0"
+        self._server_port = config.server_port or "25565"
+        self._refresh_join_address()
         max_p = f"max {config.max_players} players" if config.max_players else "default limits"
-        self.server_kv.set_value("endpoint", f"{ip}:{config.server_port} ({max_p})")
+        self.server_kv.set_value("endpoint", f"{ip}:{self._server_port} ({max_p})")
 
         if config.online_mode is False:
             self.server_kv.set_value(
@@ -466,6 +616,8 @@ class OverviewPage(BasePage):
         assessment: RemoteAccessAssessment | None = None,
     ) -> None:
         resolved = assessment or assess_remote_access(net)
+        self._remote_access = resolved
+        self._refresh_join_address()
 
         short_badges = {
             RemoteAccessState.LOCAL_ONLY: "Local-Only",

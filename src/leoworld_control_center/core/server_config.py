@@ -18,6 +18,7 @@ ALLOWED_PROPERTY_KEYS = frozenset({
     "max-players",
     "view-distance",
     "simulation-distance",
+    "difficulty",
     "white-list",
     "enforce-whitelist",
     "enable-status",
@@ -50,6 +51,7 @@ class ServerConfigInfo:
     max_players: str = ""
     view_distance: str = ""
     simulation_distance: str = ""
+    difficulty: str = ""
     whitelist: bool | None = None
     enforce_whitelist: bool | None = None
     enable_status: bool | None = None
@@ -102,6 +104,7 @@ def read_server_config(server_dir: Path | None = None) -> ServerConfigInfo:
         max_players=parsed.get("max-players", ""),
         view_distance=parsed.get("view-distance", ""),
         simulation_distance=parsed.get("simulation-distance", ""),
+        difficulty=parsed.get("difficulty", ""),
         whitelist=_parse_bool(parsed.get("white-list")),
         enforce_whitelist=_parse_bool(parsed.get("enforce-whitelist")),
         enable_status=_parse_bool(parsed.get("enable-status")),

@@ -1,7 +1,9 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -27,14 +29,16 @@ from leoworld_control_center.ui.pages.helpers import configure_readonly_table
 
 
 class PlayersPage(BasePage):
-    """Read-only online player, whitelist, operator, and offline-UUID visibility."""
+    """Player visibility, safe whitelist controls, operators, and offline-UUID diagnostics."""
 
     refresh_requested = Signal()
+    whitelist_add_requested = Signal(str)
+    whitelist_remove_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(
             "Players",
-            "Read-only player visibility, whitelist/operator inventory, and offline-mode identity diagnostics.",
+            "Online player status, safe friends whitelist controls, and offline-mode identity checks.",
             parent,
         )
 
@@ -49,8 +53,9 @@ class PlayersPage(BasePage):
         self.header.add_action(self.refresh_button)
 
         notice = InfoBanner(
-            "Read-only visibility only: whitelist.json, ops.json, usercache.json, server.properties, "
-            "and authentication files are never modified. offline-utils-auth.json is never inspected.",
+            "Safe edits: adding or removing friends in whitelist.json always shows a diff preview, "
+            "requires confirmation, writes a .pre-change backup, and replaces the file atomically. "
+            "ops.json, usercache.json, and offline-utils-auth.json are never modified or read.",
             "info",
         )
         self.page_layout.addWidget(notice)
@@ -145,6 +150,37 @@ class PlayersPage(BasePage):
         self.whitelist_table.setMinimumHeight(160)
         self.wl_card.body_layout.addWidget(self.whitelist_table)
 
+        wl_actions = QHBoxLayout()
+        wl_actions.setSpacing(8)
+        self.friend_username_edit = QLineEdit()
+        self.friend_username_edit.setPlaceholderText("Exact-case username (e.g. FriendOne)")
+        self.friend_username_edit.setAccessibleName("Friend Minecraft username")
+        self.friend_username_edit.setAccessibleDescription(
+            "Enter an exact-case Minecraft username to add to whitelist.json with preview and backup."
+        )
+        self.friend_username_edit.returnPressed.connect(self._on_add_friend_clicked)
+
+        self.add_friend_button = QPushButton("Add Friend")
+        self.add_friend_button.setProperty("variant", "primary")
+        self.add_friend_button.setAccessibleName("Add friend to whitelist")
+        self.add_friend_button.setAccessibleDescription(
+            "Preview and confirm adding the entered exact-case username to whitelist.json."
+        )
+        self.add_friend_button.clicked.connect(self._on_add_friend_clicked)
+
+        self.remove_friend_button = QPushButton("Remove Selected")
+        self.remove_friend_button.setProperty("variant", "danger")
+        self.remove_friend_button.setAccessibleName("Remove selected friend from whitelist")
+        self.remove_friend_button.setAccessibleDescription(
+            "Preview and confirm removing the selected exact-case username from whitelist.json."
+        )
+        self.remove_friend_button.clicked.connect(self._on_remove_friend_clicked)
+
+        wl_actions.addWidget(self.friend_username_edit, 1)
+        wl_actions.addWidget(self.add_friend_button)
+        wl_actions.addWidget(self.remove_friend_button)
+        self.wl_card.body_layout.addLayout(wl_actions)
+
         self.ops_badge = StatusBadge("Checking", "neutral")
         self.ops_card = Card("OPERATORS (ops.json)", accessory=self.ops_badge)
         self.ops_empty_label = QLabel("No server operators configured.")
@@ -182,6 +218,21 @@ class PlayersPage(BasePage):
         self.cache_table.setMinimumHeight(160)
         self.cache_card.body_layout.addWidget(self.cache_table)
         self.page_layout.addWidget(self.cache_card, 1)
+
+    def _on_add_friend_clicked(self) -> None:
+        name = self.friend_username_edit.text().strip()
+        if name:
+            self.whitelist_add_requested.emit(name)
+
+    def _on_remove_friend_clicked(self) -> None:
+        row = self.whitelist_table.currentRow()
+        if row < 0:
+            return
+        item = self.whitelist_table.item(row, 0)
+        if item is not None:
+            name = item.text().strip()
+            if name:
+                self.whitelist_remove_requested.emit(name)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
         self._last_config = config

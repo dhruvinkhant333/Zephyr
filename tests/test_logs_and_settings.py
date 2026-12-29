@@ -135,6 +135,7 @@ def test_repeated_navigation_and_follow_do_not_duplicate_processes(
         lambda initial_lines=0: follow_calls.append(initial_lines) or True,
     )
 
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     window.navigate_to("console")
     window.navigate_to("overview")
     window.navigate_to("console")

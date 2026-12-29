@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -14,6 +16,18 @@ from leoworld_control_center.core.backup import BackupService
 from leoworld_control_center.core.backup_verify import (
     BackupVerificationService,
     read_path_available_bytes,
+)
+from leoworld_control_center.core.config_writer import (
+    apply_config_plan,
+    plan_laptop_host_play_preset,
+    plan_server_properties_edit,
+    plan_whitelist_add,
+    plan_whitelist_remove,
+)
+from leoworld_control_center.core.host_resources import (
+    classify_server_readiness,
+    evaluate_host_play_headroom,
+    read_host_memory,
 )
 from leoworld_control_center.core.logs import JournalLogClient
 from leoworld_control_center.core.network import NetworkService
@@ -36,6 +50,10 @@ from leoworld_control_center.models.backup_status import (
     BackupTimerStatus,
     BackupVerificationResult,
 )
+from leoworld_control_center.models.config_edits import (
+    ConfigWritePlan,
+    SafeServerTuning,
+)
 from leoworld_control_center.models.diagnostics import (
     NetworkStatus,
     RemoteAccessAssessment,
@@ -43,6 +61,7 @@ from leoworld_control_center.models.diagnostics import (
 )
 from leoworld_control_center.models.notifications import NotificationPreferences
 from leoworld_control_center.models.performance import (
+    HostMemoryStatus,
     OverloadIncident,
     OverloadSeverity,
     PerformanceSnapshot,
@@ -56,7 +75,11 @@ from leoworld_control_center.models.server_status import (
     ServerStatus,
 )
 from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.navigation import NAV_ITEMS, SidebarNav
+from leoworld_control_center.ui.navigation import (
+    NAV_ITEMS,
+    SIMPLE_NAV_KEYS,
+    SidebarNav,
+)
 from leoworld_control_center.ui.pages import (
     BackupsPage,
     ConsolePage,
@@ -78,6 +101,7 @@ class MainWindow(QMainWindow):
         self,
         settings_manager: SettingsManager | None = None,
         auto_start: bool = True,
+        server_dir: Path | None = None,
     ):
         super().__init__()
 
@@ -85,6 +109,7 @@ class MainWindow(QMainWindow):
         self.resize(1140, 760)
         self.setMinimumSize(780, 560)
 
+        self._server_dir = Path(server_dir) if server_dir is not None else DEFAULT_SERVER_DIR
         self.settings_manager = settings_manager or SettingsManager(parent=self)
         self._settings: AppSettings = self.settings_manager.load()
 
@@ -96,6 +121,7 @@ class MainWindow(QMainWindow):
         self.network_service = NetworkService(parent=self)
         self.server_diagnostics = ServerDiagnosticsService(self)
         self.player_service = PlayerInventoryService(
+            server_dir=self._server_dir,
             owner_username=self._settings.owner_minecraft_username,
             parent=self,
         )
@@ -122,6 +148,8 @@ class MainWindow(QMainWindow):
         self._remote_access: RemoteAccessAssessment | None = None
         self._last_health: ServerProcessHealth | None = None
         self._last_server_status: ServerStatus | None = None
+        self._last_host_memory: HostMemoryStatus | None = None
+        self._current_page_key: str = "overview"
         self._last_backup_service: BackupServiceStatus | None = None
         self._last_backup_inventory: BackupInventory | None = None
         self._backup_available_bytes: int | None = None
@@ -225,6 +253,7 @@ class MainWindow(QMainWindow):
 
         self.sidebar = SidebarNav()
         self.sidebar.page_selected.connect(self.navigate_to)
+        self.sidebar.advanced_mode_toggled.connect(self._on_advanced_mode_toggled)
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageHost")
@@ -264,6 +293,9 @@ class MainWindow(QMainWindow):
         self.overview_page.clear_alerts_requested.connect(
             self.notification_service.clear_history
         )
+        self.overview_page.join_address_copied.connect(
+            lambda addr: self.statusBar().showMessage(f"Copied join address: {addr}")
+        )
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -277,6 +309,8 @@ class MainWindow(QMainWindow):
         self.console_page.follow_toggled.connect(self._toggle_console_follow)
 
         self.players_page.refresh_requested.connect(self._refresh_players)
+        self.players_page.whitelist_add_requested.connect(self._on_whitelist_add)
+        self.players_page.whitelist_remove_requested.connect(self._on_whitelist_remove)
         self.backups_page.refresh_requested.connect(self._refresh_backups)
         self.backups_page.verify_requested.connect(self._verify_backups)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
@@ -286,6 +320,10 @@ class MainWindow(QMainWindow):
         self.settings_page.load_settings(self._settings)
         self.settings_page.settings_submitted.connect(self._save_settings)
         self.settings_page.reset_requested.connect(self._reset_settings)
+        self.settings_page.tuning_apply_requested.connect(self._on_apply_tuning)
+        self.settings_page.laptop_preset_requested.connect(
+            self._on_apply_laptop_preset
+        )
 
         root.addWidget(self.sidebar)
         root.addWidget(self.stack, 1)
@@ -314,11 +352,30 @@ class MainWindow(QMainWindow):
             sc.activated.connect(lambda k=key: self.navigate_to(k))
             self._shortcuts.append(sc)
 
+    def _on_advanced_mode_toggled(self, enabled: bool) -> None:
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            "ui_mode": "advanced" if enabled else "simple",
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+
     def navigate_to(self, key: str) -> None:
         page = self._pages.get(key)
         if page is None:
             return
 
+        if (
+            self._settings.ui_mode != "advanced"
+            and key not in SIMPLE_NAV_KEYS
+        ):
+            label = dict((k, lbl) for k, lbl, _d in NAV_ITEMS).get(key, key)
+            self.statusBar().showMessage(
+                f"Enable Advanced Mode to open {label}."
+            )
+            return
+
+        self._current_page_key = key
         self.stack.setCurrentWidget(page)
         self.sidebar.set_current_page(key)
 
@@ -341,12 +398,41 @@ class MainWindow(QMainWindow):
         self.systemd.refresh_backup_timer()
         if hasattr(self.systemd, "refresh_backup_service"):
             self.systemd.refresh_backup_service()
+        if getattr(self, "_auto_start", False):
+            self._refresh_host_memory()
 
         if not self._operation_busy:
             self.statusBar().showMessage("Refreshing system information...")
 
+    def _refresh_host_memory(self) -> None:
+        self.update_host_memory(read_host_memory())
+
+    def update_host_memory(self, memory: HostMemoryStatus) -> None:
+        self._last_host_memory = memory
+        headroom = evaluate_host_play_headroom(
+            memory,
+            min_available_bytes=self._settings.host_ram_warn_gib * 1024 ** 3,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_host_memory(memory, headroom)
+
+    def _refresh_readiness(self) -> None:
+        if not hasattr(self, "overview_page"):
+            return
+        port_listening = (
+            self._network_status.server_listening
+            if self._network_status is not None
+            else None
+        )
+        readiness = classify_server_readiness(
+            self._last_server_status,
+            self._last_health,
+            port_listening=port_listening,
+        )
+        self.overview_page.update_readiness(readiness)
+
     def refresh_server_config(self) -> None:
-        self.update_server_config(read_server_config())
+        self.update_server_config(read_server_config(self._server_dir))
 
     def _refresh_server_and_config(self) -> None:
         self.refresh()
@@ -423,6 +509,7 @@ class MainWindow(QMainWindow):
         self._last_server_status = status
         self.overview_page.update_server(status)
         self.server_page.update_server(status)
+        self._refresh_readiness()
 
         self._server_active = status.is_active
         self._update_control_buttons()
@@ -450,6 +537,7 @@ class MainWindow(QMainWindow):
         self._last_health = health
         self.overview_page.update_server_health(health)
         self.server_page.update_server_health(health)
+        self._refresh_readiness()
         if (
             hasattr(self, "performance_service")
             and self._last_server_status is not None
@@ -584,6 +672,7 @@ class MainWindow(QMainWindow):
         self.overview_page.update_network(network, assessment)
         self.network_page.update_network(network, assessment)
         self.restore_page.update_preflight_context(network_status=network)
+        self._refresh_readiness()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
 
@@ -593,6 +682,8 @@ class MainWindow(QMainWindow):
         self.server_page.update_server_config(config)
         self.players_page.update_server_config(config)
         self.network_page.update_server_config(config)
+        if hasattr(self, "settings_page"):
+            self.settings_page.update_server_config(config)
         if self._network_status is not None:
             assessment = assess_remote_access(self._network_status, config)
             self._remote_access = assessment
@@ -600,9 +691,147 @@ class MainWindow(QMainWindow):
             if hasattr(self, "notification_service"):
                 self.notification_service.evaluate_remote_access(assessment)
 
+    def _confirm_config_plan(self, title: str, plan: ConfigWritePlan) -> bool:
+        if not plan.has_changes:
+            msg = plan.summary
+            if plan.warnings:
+                msg += "\n\n" + "\n".join(f"• {w}" for w in plan.warnings)
+            QMessageBox.information(self, title, msg)
+            return False
+
+        parts = [plan.summary, "", "Planned changes:", plan.diff_text]
+        if plan.warnings:
+            parts.extend(["", "Warnings:"])
+            parts.extend(f"• {w}" for w in plan.warnings)
+        parts.extend(
+            [
+                "",
+                "A .pre-change backup will be saved before replacing the file atomically.",
+            ]
+        )
+        answer = QMessageBox.question(
+            self,
+            title,
+            "\n".join(parts),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_whitelist_add(self, username: str) -> None:
+        try:
+            plan = plan_whitelist_add(
+                self._server_dir,
+                username,
+                online_mode=(
+                    self._server_config.online_mode
+                    if self._server_config.exists
+                    else None
+                ),
+            )
+        except ValueError as exc:
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Whitelist Addition", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.players_page.friend_username_edit.clear()
+            self.statusBar().showMessage(result.message)
+            self._refresh_players()
+        else:
+            self.show_error(result.message)
+
+    def _on_whitelist_remove(self, username: str) -> None:
+        try:
+            plan = plan_whitelist_remove(self._server_dir, username)
+        except ValueError as exc:
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Whitelist Removal", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.statusBar().showMessage(result.message)
+            self._refresh_players()
+        else:
+            self.show_error(result.message)
+
+    def _on_apply_tuning(self, tuning: SafeServerTuning) -> None:
+        try:
+            plan = plan_server_properties_edit(
+                self._server_dir,
+                tuning,
+                hardware_profile=self._settings.hardware_profile,
+            )
+        except ValueError as exc:
+            self.settings_page.show_saved_feedback(str(exc), "danger")
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Server Tuning Changes", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.settings_page.show_saved_feedback(result.message, "success")
+            self.statusBar().showMessage(result.message)
+            self.refresh_server_config()
+        else:
+            self.settings_page.show_saved_feedback(result.message, "danger")
+            self.show_error(result.message)
+
+    def _on_apply_laptop_preset(self) -> None:
+        try:
+            plan = plan_laptop_host_play_preset(
+                self._server_dir,
+                hardware_profile=self._settings.hardware_profile,
+            )
+        except ValueError as exc:
+            self.settings_page.show_saved_feedback(str(exc), "danger")
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan(
+            "Apply Laptop Host+Play Preset (5-8 Players)", plan
+        ):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.settings_page.show_saved_feedback(result.message, "success")
+            self.statusBar().showMessage(result.message)
+            self.refresh_server_config()
+        else:
+            self.settings_page.show_saved_feedback(result.message, "danger")
+            self.show_error(result.message)
+
     def control(self, action: str) -> None:
+        start_message = "Start the existing LeoWorld systemd service?"
+        if action == "start":
+            mem = self._last_host_memory
+            if mem is None and getattr(self, "_auto_start", False):
+                mem = read_host_memory()
+                self.update_host_memory(mem)
+            if mem is not None:
+                headroom = evaluate_host_play_headroom(
+                    mem,
+                    min_available_bytes=self._settings.host_ram_warn_gib * 1024 ** 3,
+                )
+                if headroom.sufficient is False:
+                    start_message = (
+                        f"{start_message}\n\n"
+                        f"WARNING: {headroom.warning}\n"
+                        "Consider closing heavy apps or browsers before starting so "
+                        "hosting and playing together does not stutter or run out of memory."
+                    )
+
         messages = {
-            "start": "Start the existing LeoWorld systemd service?",
+            "start": start_message,
             "stop": (
                 "Stop LeoWorld gracefully?\n\n"
                 "This disconnects any connected players."
@@ -701,6 +930,24 @@ class MainWindow(QMainWindow):
     def _apply_settings(self, settings: AppSettings) -> None:
         self._settings = settings
         self.setStyleSheet(build_stylesheet(settings.theme))
+        if hasattr(self, "sidebar"):
+            is_advanced = settings.ui_mode == "advanced"
+            self.sidebar.set_advanced_mode(is_advanced)
+            if not is_advanced and self._current_page_key not in SIMPLE_NAV_KEYS:
+                self.navigate_to("overview")
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_hardware_profile(
+                settings.hardware_profile,
+                settings.host_ram_warn_gib,
+            )
+            if self._last_host_memory is not None:
+                headroom = evaluate_host_play_headroom(
+                    self._last_host_memory,
+                    min_available_bytes=settings.host_ram_warn_gib * 1024 ** 3,
+                )
+                self.overview_page.update_host_memory(
+                    self._last_host_memory, headroom
+                )
         if hasattr(self, "refresh_timer"):
             self.refresh_timer.setInterval(
                 settings.refresh_interval_seconds * 1000

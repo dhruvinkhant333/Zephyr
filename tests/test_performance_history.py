@@ -396,7 +396,8 @@ def test_performance_ui_charts_and_window_integration(tmp_path, monkeypatch):
     assert window.performance_page.incidents_table.rowCount() == 0
     assert window.performance_page.overload_badge.text() == "Unavailable / Idle"
 
-    # Navigate to Performance page
+    # Navigate to Performance page (available in Advanced Mode)
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     btn = window.sidebar.button_for("performance")
     assert btn is not None
     btn.click()
