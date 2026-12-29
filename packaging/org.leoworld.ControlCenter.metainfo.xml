@@ -13,11 +13,11 @@
   <summary>Local-first Minecraft Host+Play Hub for Fedora KDE</summary>
   <description>
     <p>
-      Zephyr is a local-first PySide6 desktop Host+Play Hub for managing
-      Minecraft sessions, friends whitelists, automated backups, storage health,
-      and private network status on Fedora Linux / KDE Plasma. Legacy systemd
-      unit defaults remain leoworld-26.4.service and leoworld-backup.service
-      until multi-profile adapters land.
+      Zephyr is a local-first PySide6 desktop Host+Play Hub for creating,
+      importing, and managing local Minecraft Java servers (Paper, Fabric, and
+      Vanilla), friends whitelists, automated backups, storage health, and
+      private or playit.gg tunnels on Fedora Linux / KDE Plasma. Legacy systemd
+      unit defaults remain available via the auto-seeded default profile.
     </p>
   </description>
   <launchable type="desktop-id">org.leoworld.ControlCenter.desktop</launchable>
@@ -30,6 +30,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.0" date="2026-12-29">
+      <description>
+        <p>Zephyr v0.4.0: Universal Server Profiles (Create/Import any local server), direct Managed Java Runner with auto-Java detection and ZGC/Aikar JVM presets, Create Server Wizard (Paper Fill v3, Fabric Meta v2, Vanilla + optional Adoptium JRE), curated SHA-512 Modrinth Essentials, built-in playitd --ipc stdio tunnel with offline-mode whitelist safety gate, and standalone non-destructive reflink backups.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-12">
       <description>
         <p>Prepared v0.3.0 release: read-only remote-access posture diagnostics, player &amp; offline-UUID visibility, performance history sparklines with overload alerts, async backup structural verification &amp; restore preflight, and deduplicated desktop notifications.</p>

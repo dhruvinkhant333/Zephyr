@@ -1,34 +1,19 @@
 # Changelog
 
-All notable changes to **LeoWorld Control Center** are documented in this file.
+All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). Work under `0.3.0 (Prepared)` reflects the active `v0.3` implementation on `feature/v0.3-secure-remote-platform`, which has prepared release metadata (`MIT` license approved with [`LICENSE`](LICENSE) under `LeoWorld`) and remains pending public-history construction, commit, tag, and owner publication approval.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.4.0` reflects the current `feat/v0.4-universal-zephyr` milestone (`245` headless pytest tests passing offline), prepared for owner review, commit, tag, and GitHub release.
 
-## [Unreleased] — `feat/v0.4-universal-zephyr` (Batches 4A–4D)
+## [0.4.0] - 2026-12-29 (Prepared — `feat/v0.4-universal-zephyr`)
 
-### Batch 4A — Universal Server Profiles & `enforce-secure-profile`
-- Added immutable `ServerProfile` model and strict validators (`models/profile.py`), atomic `ProfileManager` (`profiles.json`, auto-seeding legacy defaults), and symlink-safe `inspect_server_directory()` (`core/profiles.py`).
-- Decoupled `SystemdClient`, `JournalLogClient`, `NetworkService`, `BackupService`, `StorageService`, `PlayerInventoryService`, `backup_verify.py`, and `remote_access.py` from hardcoded single-server unit/port assumptions.
-- Added `enforce-secure-profile` parsing, atomic editing, and Simple/Advanced UI toggle + offline-mode warning.
-- Added sidebar server profile switcher + `ImportServerDialog` with stale-state clearing on profile switches.
+### Highlights
+- **Zephyr Rebrand & Host+Play Hub:** Calm 4-tab Simple Mode default with 1-click Advanced Mode revealing all 10 diagnostic tabs; readiness badges, Host Free RAM headroom guard, hardware presets, **Invite Friends** guide, session automation (**Keep-Awake**, **Auto-Stop on Empty**, **Backup on Stop**), and safe atomic `server.properties` / `whitelist.json` editing.
+- **Universal Server Profiles (Batch 4A):** Immutable `ServerProfile` model & validators (`models/profile.py`), atomic `ProfileManager` (`profiles.json`, auto-seeding legacy defaults), symlink-safe `inspect_server_directory()`, dynamic service decoupling across all core services, `enforce-secure-profile` safe toggle, sidebar profile switcher, and `ImportServerDialog`.
+- **Direct Managed Java Runner & JVM Presets (Batch 4B):** Auto-Java runtime discovery & MC-to-Java version mapping (`core/java_runtime.py`), `host_play_zgc` / `aikar_g1gc` / `minimal` presets (with safe G1GC fallback), `ManagedServerRunner` (`core/managed_runner.py`) with EULA/JAR/symlink checks, optional unprivileged `nice` priority, live redacted stdout/stderr console, allowlisted `whitelist reload`, and shutdown/profile-switch guards.
+- **Create Server Wizard & Curated Modrinth Essentials (Batch 4C):** Stdlib-only HTTPS + hash-verified `core/downloads.py` (`tarfile(..., filter="data")` JRE extraction), Paper Fill v3 / Fabric Meta v2 / Vanilla Piston Meta v2 (SHA-1 labeled) / Adoptium Temurin v3 resolvers, `CreateServerDialog` (mandatory unchecked EULA gate), and 6 curated Modrinth essentials (`lithium`, `ferrite-core`, `geyser`, `floodgate`, `easyauth`, `skinsrestorer`) with SHA-512 verification and safe removal.
+- **Built-in `playitd --ipc stdio` Tunnel, Standalone Reflink Backups & UI Polish (Batch 4D):** Per-profile `PlayitTunnelService` (`0o700` dirs, never reads `playit.toml`, enforces offline-mode whitelist safety gate), `StandaloneBackupService` (`cp -a --reflink=auto -T` + **Back Up Now** on `BackupsPage`), unified **Backup on Stop** routing, crisp sidebar `+` button padding, clean KDE window title (`Host+Play Hub — Zephyr`), and `245` passing offline headless pytest tests.
 
-### Batch 4B — Direct Managed Java Server Runner & JVM Presets
-- Extended `ServerProfile` backward-compatibly with `server_jar`, `java_path`, `min_ram_mib`, `max_ram_mib`, `jvm_preset`, `cpu_nice`, and `minecraft_version`.
-- Added `models/runtime.py` and `core/java_runtime.py`: version parsing, MC-to-Java mapping, runtime deduplication/selection, `host_play_zgc` / `aikar_g1gc` / `minimal` JVM flag builder (with safe G1GC fallback), and symlink-safe `detect_server_jars()`.
-- Added `ManagedServerRunner` (`core/managed_runner.py`) with EULA/JAR/symlink pre-launch checks, optional `nice -n`, redacted stdout/stderr streaming, graceful `stop\n` → `SIGTERM` → `SIGKILL` shutdown, `restart`, strictly allowlisted `send_whitelist_reload()`, and `cleanup()`.
-- Wired `managed_process` lifecycle, live console mode switching, runtime/JVM tuning card, profile-switch blocking, and close-exit prompt into `MainWindow`, `ConsolePage`, `ImportServerDialog`, and `SettingsPage`.
-
-### Batch 4C — Create New Server Wizard & Curated Modrinth Essentials
-- Added `models/provisioning.py`, stdlib-only HTTPS/hash-verified `core/downloads.py` (with `tarfile(..., filter="data")` tar-slip-safe JRE extraction), `core/server_creator.py` (Paper Fill v3, Fabric Meta v2, Vanilla Piston Meta v2 with SHA-1 labeling, Adoptium Temurin v3), and `core/modrinth_addons.py` (6 curated essentials with SHA-512 verification and safe removal).
-- Added accessible `CreateServerDialog` (mandatory unchecked EULA gate) and `AddonsDialog` (*Boosters & Add-ons* / *Modrinth Essentials*), wired via on-demand sidebar `+` menu (`Create New Server...` / `Import Existing Server...`) and `OverviewPage`.
-
-### Batch 4D — Built-in `playitd --ipc stdio` Tunnel, Standalone Reflink Backups & UI Fixes
-- Fixed blank sidebar `+` button padding/sizing (`ui/navigation.py`) and duplicate KDE window title (`"Host+Play Hub"`, `ui/main_window.py`).
-- Added `models/tunnel.py` and `core/playit_tunnel.py` (`find_playit_binary`, `evaluate_tunnel_safety_gate`, secret-scrubbing `parse_playit_ipc_line`, and per-profile `PlayitTunnelService` using `0o700` dirs without reading `playit.toml`).
-- Added `core/standalone_backup.py` (`cp -a --reflink=auto -T` via allowlisted `AsyncCommandRunner`, refusing running server, listening port, symlinked paths, low disk, or overwriting existing snapshots).
-- Wired tunnel controls/safety gate into `InviteFriendsDialog` and `OverviewPage` (`Public Tunnel (playit.gg)` / `Tunnel Active` pill), unified **Backup on Stop** across `systemd_user` and `managed_process`, and added confirmed **Back Up Now** button on `BackupsPage`.
-
-## [Unreleased] — `feat/host-play-hub` (Batches 1–3)
+### Earlier Host+Play Hub Work (Batches 1–3, included in `0.4.0`)
 
 ### Batch 1 — Core Reliability, Redaction & Host+Play Foundation
 - Routed `SystemdClient` exclusively through `AsyncCommandRunner` with per-command timeout isolation and added `SystemdClient.cleanup()`.
