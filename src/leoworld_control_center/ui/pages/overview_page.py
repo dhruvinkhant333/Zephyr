@@ -57,6 +57,7 @@ from leoworld_control_center.models.session import (
     KeepAwakeStatus,
 )
 from leoworld_control_center.models.settings import HARDWARE_PROFILE_LABELS
+from leoworld_control_center.models.tunnel import TunnelState, TunnelStatus
 from leoworld_control_center.ui.components import (
     Card,
     InfoBanner,
@@ -91,6 +92,8 @@ class OverviewPage(BasePage):
     join_address_copied = Signal(str)
     backup_on_stop_toggled = Signal(bool)
     addons_requested = Signal()
+    start_tunnel_requested = Signal()
+    stop_tunnel_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -107,6 +110,10 @@ class OverviewPage(BasePage):
         self._online_mode: bool | None = None
         self._whitelist_enabled: bool | None = None
         self._crossplay = CrossplayStatus()
+        self._tunnel_status = TunnelStatus(state=TunnelState.NOT_INSTALLED)
+        self._tunnel_allowed = True
+        self._tunnel_block_reason = ""
+        self._active_invite_dialog: InviteFriendsDialog | None = None
         self._advanced_mode = False
 
         self.refresh_button = QPushButton("Refresh")
@@ -185,9 +192,17 @@ class OverviewPage(BasePage):
         )
         self.crossplay_badge.hide()
 
+        self.tunnel_active_badge = StatusBadge("Tunnel Active", "success")
+        self.tunnel_active_badge.setAccessibleName("Built-in playit tunnel status")
+        self.tunnel_active_badge.setAccessibleDescription(
+            "Indicates when a playit.gg tunnel is connected for friends."
+        )
+        self.tunnel_active_badge.hide()
+
         join_row.addWidget(join_title)
         join_row.addWidget(self.join_address_label)
         join_row.addWidget(self.join_mode_badge)
+        join_row.addWidget(self.tunnel_active_badge)
         join_row.addWidget(self.crossplay_badge)
         join_row.addStretch()
         join_row.addWidget(self.copy_join_button)
@@ -442,15 +457,43 @@ class OverviewPage(BasePage):
             online_mode=self._online_mode,
             whitelist_enabled=self._whitelist_enabled,
             crossplay=self._crossplay,
+            tunnel_status=self._tunnel_status,
+            tunnel_allowed=self._tunnel_allowed,
+            tunnel_block_reason=self._tunnel_block_reason,
             simple_mode=not self._advanced_mode,
             parent=self,
         )
         dialog.address_copied.connect(self.join_address_copied.emit)
+        dialog.start_tunnel_requested.connect(self.start_tunnel_requested.emit)
+        dialog.stop_tunnel_requested.connect(self.stop_tunnel_requested.emit)
         return dialog
 
     def open_invite_dialog(self) -> None:
         dialog = self.build_invite_dialog()
-        dialog.exec()
+        self._active_invite_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._active_invite_dialog = None
+
+    def update_tunnel_status(
+        self,
+        status: TunnelStatus,
+        *,
+        allowed: bool = True,
+        block_reason: str = "",
+    ) -> None:
+        self._tunnel_status = status
+        self._tunnel_allowed = allowed
+        self._tunnel_block_reason = block_reason
+        self.tunnel_active_badge.setVisible(
+            status.state == TunnelState.CONNECTED and bool(status.public_address)
+        )
+        self._refresh_join_address()
+        if self._active_invite_dialog is not None:
+            self._active_invite_dialog.update_tunnel_status(
+                status, allowed=allowed, block_reason=block_reason
+            )
 
     def update_crossplay(self, status: CrossplayStatus) -> None:
         self._crossplay = status
@@ -504,6 +547,13 @@ class OverviewPage(BasePage):
 
     def _refresh_join_address(self) -> None:
         if (
+            self._tunnel_status.state == TunnelState.CONNECTED
+            and self._tunnel_status.public_address
+        ):
+            self._join_address = self._tunnel_status.public_address
+            self._join_mode = "Public Tunnel (playit.gg)"
+            self.join_mode_badge.set_state("Public Tunnel (playit.gg)", "success")
+        elif (
             self._remote_access is not None
             and self._remote_access.state
             == RemoteAccessState.PRIVATE_TAILNET_CONFIGURED

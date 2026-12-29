@@ -15,6 +15,7 @@ ALLOWED_EXECUTABLES = frozenset({
     "ss",
     "ps",
     "firewall-cmd",
+    "cp",
 })
 
 DEFAULT_COMMAND_TIMEOUT_MS = 15000

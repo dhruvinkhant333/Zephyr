@@ -32,12 +32,20 @@ Implemented across Stages 1–5 on `feature/v0.3-secure-remote-platform` (uncomm
 
 ---
 
+### `v0.4` — Universal Zephyr, Managed Runner, Provisioning & Tunnel *(In Review — `feat/v0.4-universal-zephyr`)*
+Implemented across Batches 4A–4D (`245` headless pytest tests passing offline; pending owner review, commit, tag, and live Wayland/API smoke testing):
+1. **Batch 4A (Universal Profiles):** `ServerProfile` registry (`profiles.json`), `ImportServerDialog`, dynamic unit/port/path service binding, and `enforce-secure-profile` safe toggle.
+2. **Batch 4B (Direct Managed Java Runner):** Auto-Java discovery, MC-to-Java mapping, `host_play_zgc` / `aikar_g1gc` / `minimal` JVM presets, `ManagedServerRunner` with redacted live console and allowlisted `whitelist reload`.
+3. **Batch 4C (Create Server Wizard & Curated Essentials):** Paper Fill v3 / Fabric Meta v2 / Vanilla Piston Meta v2 + optional hash-verified Adoptium JRE, `CreateServerDialog` (mandatory EULA gate), and 6 curated Modrinth add-ons with SHA-512 verification.
+4. **Batch 4D (Tunnel, Standalone Backups & UI Polish):** Per-profile `playitd --ipc stdio` controller with offline-mode whitelist safety gate, non-destructive `cp -a --reflink=auto -T` standalone backups, **Back Up Now** on `BackupsPage`, crisp `+` button, and clean KDE window title.
+
+---
+
 ## Future Milestones *(Planned)*
 
 | Version | Milestone Scope | Key Deliverables |
 |---|---|---|
-| **`v0.4`** | **Independent Service Controls & Privacy Profiles** | Separate local lifecycle, Tailscale transport posture, and declared privacy profiles (desired vs observed comparison without silent system mutations); activation readiness gates. |
-| **`v0.5`** | **Universal Profiles & Server Adapter Architecture** | `ServerProfile` registry (eliminating single-server path/unit hardcoding via validated discovery + explicit confirmation), capability-driven `ServerAdapter` interface, and initial engine adapters. |
+| **`v0.5`** | **Independent Service Controls & Expanded Engine Adapters** | Formal desired-vs-observed privacy profiles, additional engine adapters (Purpur, Forge, NeoForge, Bedrock), and multi-server dashboard views. |
 | **`v0.6`** | **Gameplay Studio & Hybrid Builder Mode** | Capability-gated gameplay settings (game modes, difficulty, gamerules, resource packs, validated diff-and-confirm config writer) and companion-verified Hybrid Builder Mode (`mayfly` without destructive Creative instabreak). |
 | **`v0.7`** | **Advanced Server Administration & Management Integrations** | Localhost-only MSMP (`1.21.9+` JSON-RPC over WebSocket with `rpc.discover`), mod/plugin metadata inspection, and structured audit trail for admin operations. |
 | **`v0.8`** | **Multi-Server Operations** | Concurrent monitoring, isolated per-profile backup schedules, port collision prevention, and dynamic unit allowlisting across multiple independent profiles. |

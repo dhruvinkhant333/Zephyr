@@ -38,6 +38,10 @@ from leoworld_control_center.core.network import NetworkService
 from leoworld_control_center.core.notifications import NotificationService
 from leoworld_control_center.core.performance_history import PerformanceHistoryService
 from leoworld_control_center.core.players import PlayerInventoryService
+from leoworld_control_center.core.playit_tunnel import (
+    PlayitTunnelService,
+    evaluate_tunnel_safety_gate,
+)
 from leoworld_control_center.core.profiles import ProfileManager
 from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
@@ -46,6 +50,7 @@ from leoworld_control_center.core.server_config import (
     read_server_config,
 )
 from leoworld_control_center.core.server_creator import ServerCreationService
+from leoworld_control_center.core.standalone_backup import StandaloneBackupService
 from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
 from leoworld_control_center.core.session_automation import (
     BackupOnStopCoordinator,
@@ -89,6 +94,7 @@ from leoworld_control_center.models.server_status import (
 )
 from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
+from leoworld_control_center.models.tunnel import StandaloneBackupResult, TunnelStatus
 from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
 from leoworld_control_center.ui.components.create_server_dialog import (
     CreateServerDialog,
@@ -129,7 +135,7 @@ class MainWindow(QMainWindow):
     ):
         super().__init__()
 
-        self.setWindowTitle("Zephyr — Host+Play Hub")
+        self.setWindowTitle("Host+Play Hub")
         self.resize(1140, 760)
         self.setMinimumSize(780, 560)
 
@@ -211,6 +217,16 @@ class MainWindow(QMainWindow):
         self.backup_on_stop = BackupOnStopCoordinator()
         self.creation_service = ServerCreationService(parent=self)
         self.addons_service = ModrinthAddonService(parent=self)
+        self.tunnel_service = PlayitTunnelService(
+            parent=self,
+            tunnels_root=(
+                settings_manager.config_path.parent / "tunnels"
+                if settings_manager is not None
+                else None
+            ),
+        )
+        self.tunnel_service.set_profile_id(active_profile.profile_id)
+        self.standalone_backup_service = StandaloneBackupService(parent=self)
 
         self._auto_start = auto_start
         self._operation_busy = False
@@ -331,6 +347,10 @@ class MainWindow(QMainWindow):
         self.managed_runner.error_occurred.connect(self._on_managed_error)
 
         self.keep_awake_guard.status_changed.connect(self._on_keep_awake_status)
+        self.tunnel_service.status_changed.connect(self._on_tunnel_status_changed)
+        self.standalone_backup_service.backup_finished.connect(
+            self._on_standalone_backup_finished
+        )
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -396,6 +416,8 @@ class MainWindow(QMainWindow):
             self._on_backup_on_stop_toggled
         )
         self.overview_page.addons_requested.connect(self._on_addons_requested)
+        self.overview_page.start_tunnel_requested.connect(self._on_start_tunnel_requested)
+        self.overview_page.stop_tunnel_requested.connect(self._on_stop_tunnel_requested)
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -413,6 +435,7 @@ class MainWindow(QMainWindow):
         self.players_page.whitelist_remove_requested.connect(self._on_whitelist_remove)
         self.backups_page.refresh_requested.connect(self._refresh_backups)
         self.backups_page.verify_requested.connect(self._verify_backups)
+        self.backups_page.backup_now_requested.connect(self._on_backup_now_requested)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
         self.storage_page.refresh_requested.connect(self.storage_service.refresh)
         self.network_page.refresh_requested.connect(self.network_service.refresh)
@@ -585,6 +608,7 @@ class MainWindow(QMainWindow):
         )
         self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
         self.managed_runner.set_profile(profile)
+        self.tunnel_service.set_profile_id(profile.profile_id)
 
         self.keep_awake_guard.sync_state(enabled=False, session_active=False)
         self.empty_tracker.reset()
@@ -728,6 +752,84 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overview_page"):
             self.overview_page.update_keep_awake(status)
 
+    def _on_tunnel_status_changed(self, status: TunnelStatus) -> None:
+        if hasattr(self, "overview_page"):
+            allowed, reason = evaluate_tunnel_safety_gate(self._server_config)
+            self.overview_page.update_tunnel_status(
+                status, allowed=allowed, block_reason=reason
+            )
+
+    def _on_start_tunnel_requested(self) -> None:
+        self.tunnel_service.start_tunnel(
+            self._active_profile.profile_id,
+            server_config=self._server_config,
+        )
+
+    def _on_stop_tunnel_requested(self) -> None:
+        self.tunnel_service.stop_tunnel()
+
+    def _on_standalone_backup_finished(self, result: StandaloneBackupResult) -> None:
+        if result.success:
+            self.statusBar().showMessage(result.message)
+            self.overview_page.set_operation_feedback(result.message, "success")
+            if self._auto_start:
+                self._refresh_heavy_scans()
+        else:
+            self.overview_page.set_operation_feedback(result.message, "warning")
+            self.statusBar().showMessage(result.message)
+
+    def _can_backup_now(self) -> tuple[bool, str]:
+        if self._server_active is True:
+            return False, "Stop the server before creating a backup snapshot."
+        if self._network_status is not None and self._network_status.server_listening is True:
+            return False, f"Port {self._active_profile.port} is still listening."
+        if self._active_profile.is_systemd_managed:
+            if not self._active_profile.backup_service:
+                return False, "No backup service unit configured for this profile."
+            return True, f"Run {self._active_profile.backup_service} now."
+        if self.standalone_backup_service.is_running:
+            return False, "A backup snapshot is currently running."
+        return True, "Create a non-destructive reflink copy of this server folder."
+
+    def _update_backup_now_button(self) -> None:
+        if hasattr(self, "backups_page"):
+            enabled, reason = self._can_backup_now()
+            self.backups_page.set_backup_now_enabled(enabled, reason)
+
+    def _on_backup_now_requested(self) -> None:
+        allowed, reason = self._can_backup_now()
+        if not allowed:
+            self.show_error(reason)
+            return
+        label = (
+            self._active_profile.backup_service
+            if self._active_profile.is_systemd_managed
+            else "a timestamped backup snapshot"
+        )
+        answer = QMessageBox.question(
+            self,
+            "Confirm Backup Now",
+            f"Create {label} for {self._active_profile.name}?\n\n"
+            "Existing snapshots will never be overwritten.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self._active_profile.is_systemd_managed:
+            self.systemd.trigger_backup()
+        else:
+            port_listening = (
+                self._network_status.server_listening
+                if self._network_status is not None
+                else None
+            )
+            self.standalone_backup_service.trigger_backup(
+                self._active_profile,
+                server_running=(self._server_active is True),
+                port_listening=port_listening,
+            )
+
     def _maybe_trigger_backup_on_stop(self) -> None:
         if not hasattr(self, "backup_on_stop"):
             return
@@ -746,7 +848,13 @@ class MainWindow(QMainWindow):
             server_active_state=active_state,
             port_listening=port_listening,
         ):
-            if hasattr(self.systemd, "trigger_backup"):
+            if self._active_profile.is_process_managed:
+                self.standalone_backup_service.trigger_backup(
+                    self._active_profile,
+                    server_running=False,
+                    port_listening=port_listening,
+                )
+            elif hasattr(self.systemd, "trigger_backup"):
                 self.systemd.trigger_backup()
 
     def _evaluate_empty_server(self) -> None:
@@ -999,6 +1107,9 @@ class MainWindow(QMainWindow):
         self.overview_page.update_server(status)
         self.server_page.update_server(status)
         self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
 
         self._server_active = status.is_active
         self._update_control_buttons()
@@ -1046,6 +1157,9 @@ class MainWindow(QMainWindow):
         self.overview_page.update_server_health(health)
         self.server_page.update_server_health(health)
         self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
         self._evaluate_empty_server()
         if (
             hasattr(self, "performance_service")
@@ -1182,6 +1296,9 @@ class MainWindow(QMainWindow):
         self.network_page.update_network(network, assessment)
         self.restore_page.update_preflight_context(network_status=network)
         self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
         self._maybe_trigger_backup_on_stop()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
@@ -1653,6 +1770,10 @@ class MainWindow(QMainWindow):
             self.creation_service.cleanup()
         if hasattr(self, "addons_service"):
             self.addons_service.cleanup()
+        if hasattr(self, "tunnel_service"):
+            self.tunnel_service.cleanup()
+        if hasattr(self, "standalone_backup_service"):
+            self.standalone_backup_service.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()

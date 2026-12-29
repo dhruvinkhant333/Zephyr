@@ -62,6 +62,7 @@ class BackupsPage(BasePage):
 
     refresh_requested = Signal()
     verify_requested = Signal()
+    backup_now_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -72,6 +73,16 @@ class BackupsPage(BasePage):
 
         self._entries: tuple[BackupEntry, ...] = ()
         self._verifications: dict[str, BackupVerificationResult] = {}
+
+        self.backup_now_button = QPushButton("Back Up Now")
+        self.backup_now_button.setProperty("variant", "primary")
+        self.backup_now_button.setEnabled(False)
+        self.backup_now_button.setAccessibleName("Back up server now")
+        self.backup_now_button.setAccessibleDescription(
+            "Create a non-destructive backup snapshot when the server is stopped and port is free."
+        )
+        self.backup_now_button.clicked.connect(self.backup_now_requested.emit)
+        self.header.add_action(self.backup_now_button)
 
         self.verify_button = QPushButton("Verify Snapshots")
         self.verify_button.setAccessibleName("Verify backup snapshots")
@@ -393,3 +404,9 @@ class BackupsPage(BasePage):
             f"whitelist: {ver.whitelist_status} · ops: {ver.ops_status}",
         )
         self.verify_kv.set_value("auth", ver.auth_metadata_status)
+
+    def set_backup_now_enabled(self, enabled: bool, reason: str = "") -> None:
+        self.backup_now_button.setEnabled(bool(enabled))
+        self.backup_now_button.setToolTip(
+            reason or ("Create a non-destructive backup snapshot now." if enabled else "Stop the server and free the port before backing up.")
+        )

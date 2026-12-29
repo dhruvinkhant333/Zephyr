@@ -35,6 +35,11 @@ from leoworld_control_center.models.provisioning import (
     ServerEngine,
 )
 from leoworld_control_center.models.runtime import JavaRuntimeInfo, JvmPreset
+from leoworld_control_center.models.tunnel import (
+    StandaloneBackupResult,
+    TunnelState,
+    TunnelStatus,
+)
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -80,6 +85,9 @@ __all__ = [
     "JvmPreset",
     "ServerDirInspection",
     "ServerEngine",
+    "StandaloneBackupResult",
+    "TunnelState",
+    "TunnelStatus",
     "ServerProcessHealth",
     "ServerProfile",
     "ServerReadiness",

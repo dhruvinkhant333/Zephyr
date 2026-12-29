@@ -75,7 +75,10 @@ class SidebarNav(QFrame):
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
 
         self.import_profile_button = QPushButton("+")
-        self.import_profile_button.setFixedWidth(30)
+        self.import_profile_button.setFixedSize(34, 32)
+        self.import_profile_button.setStyleSheet(
+            "QPushButton { padding: 0px; font-weight: 700; font-size: 16px; }"
+        )
         self.import_profile_button.setToolTip("Create a new server or import an existing folder")
         self.import_profile_button.setAccessibleName("Add or import server profile")
         self.import_profile_button.setAccessibleDescription(
