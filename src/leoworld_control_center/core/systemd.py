@@ -1,6 +1,10 @@
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from leoworld_control_center.core.process import AsyncCommandRunner, CommandResult
+from leoworld_control_center.models.profile import (
+    validate_service_unit,
+    validate_timer_unit,
+)
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -45,10 +49,21 @@ class SystemdClient(QObject):
     operation_state_changed = Signal(str, str)
     error_occurred = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        server_unit: str = SERVER_UNIT,
+        backup_timer: str = BACKUP_TIMER,
+        backup_service: str = BACKUP_SERVICE,
+    ):
         super().__init__(parent)
 
         self._runner = AsyncCommandRunner(self)
+        self._server_unit = ""
+        self._backup_timer = ""
+        self._backup_service = ""
+        self._allowed_units: frozenset[str] = frozenset()
 
         self._server_refresh_in_flight = False
         self._server_refresh_callbacks = []
@@ -72,6 +87,57 @@ class SystemdClient(QObject):
             self._verification_timeout
         )
 
+        self.set_units(
+            server_unit=server_unit,
+            backup_timer=backup_timer,
+            backup_service=backup_service,
+        )
+
+    @property
+    def server_unit(self) -> str:
+        return self._server_unit
+
+    @property
+    def backup_timer(self) -> str:
+        return self._backup_timer
+
+    @property
+    def backup_service(self) -> str:
+        return self._backup_service
+
+    @property
+    def allowed_units(self) -> frozenset[str]:
+        return self._allowed_units
+
+    def set_units(
+        self,
+        *,
+        server_unit: str = "",
+        backup_timer: str = "",
+        backup_service: str = "",
+    ) -> None:
+        """Rebind active profile systemd units strictly after validation."""
+        s_unit = validate_service_unit(server_unit, allow_empty=True)
+        b_timer = validate_timer_unit(backup_timer, allow_empty=True)
+        b_svc = validate_service_unit(backup_service, allow_empty=True)
+        self._server_unit = s_unit
+        self._backup_timer = b_timer
+        self._backup_service = b_svc
+        self._allowed_units = frozenset(
+            u for u in (s_unit, b_timer, b_svc) if u
+        )
+        self._poll_timer.stop()
+        self._operation_timeout.stop()
+        self._active_operation = None
+        self._target_state = None
+        self._pending_outcome = None
+        self._pending_verified_state = "unknown"
+        self._server_refresh_in_flight = False
+        self._server_refresh_callbacks = []
+        self._backup_refresh_in_flight = False
+        self._backup_service_refresh_in_flight = False
+        self._backup_trigger_in_flight = False
+
     @property
     def operation_pending(self):
         return self._active_operation is not None
@@ -86,6 +152,11 @@ class SystemdClient(QObject):
         self._runner.terminate_all()
 
     def refresh_server(self, callback=None):
+        if not self._server_unit or self._server_unit not in self._allowed_units:
+            if callback is not None:
+                callback(None)
+            return
+
         if callback is not None:
             self._server_refresh_callbacks.append(callback)
 
@@ -97,7 +168,7 @@ class SystemdClient(QObject):
         args = [
             "--user",
             "show",
-            SERVER_UNIT,
+            self._server_unit,
             "--property=Id",
             "--property=LoadState",
             "--property=ActiveState",
@@ -141,6 +212,8 @@ class SystemdClient(QObject):
         )
 
     def refresh_backup_timer(self):
+        if not self._backup_timer or self._backup_timer not in self._allowed_units:
+            return
         if self._backup_refresh_in_flight:
             return
 
@@ -149,7 +222,7 @@ class SystemdClient(QObject):
         args = [
             "--user",
             "show",
-            BACKUP_TIMER,
+            self._backup_timer,
             "--property=Id",
             "--property=Description",
             "--property=LoadState",
@@ -178,6 +251,8 @@ class SystemdClient(QObject):
         )
 
     def refresh_backup_service(self):
+        if not self._backup_service or self._backup_service not in self._allowed_units:
+            return
         if self._backup_service_refresh_in_flight:
             return
 
@@ -186,7 +261,7 @@ class SystemdClient(QObject):
         args = [
             "--user",
             "show",
-            BACKUP_SERVICE,
+            self._backup_service,
             "--property=Id",
             "--property=Description",
             "--property=LoadState",
@@ -216,7 +291,14 @@ class SystemdClient(QObject):
         )
 
     def trigger_backup(self) -> bool:
-        """Start the existing allowlisted leoworld-backup.service unit once."""
+        """Start the active profile's allowlisted backup service unit once."""
+        unit = self._backup_service
+        if not unit or unit not in self._allowed_units:
+            self.operation_state_changed.emit(
+                "rejected",
+                "No backup service unit is configured for the active profile.",
+            )
+            return False
         if self._backup_trigger_in_flight:
             self.operation_state_changed.emit(
                 "rejected",
@@ -231,19 +313,19 @@ class SystemdClient(QObject):
             if result.succeeded:
                 self.backup_triggered.emit(
                     True,
-                    f"Triggered {BACKUP_SERVICE}.",
+                    f"Triggered {unit}.",
                 )
             else:
                 msg = (
                     result.stderr.strip()
-                    or f"Failed to trigger {BACKUP_SERVICE}."
+                    or f"Failed to trigger {unit}."
                 )
                 self.backup_triggered.emit(False, msg)
                 self.error_occurred.emit(msg)
 
         self._runner.run(
             "systemctl",
-            ["--user", "start", BACKUP_SERVICE],
+            ["--user", "start", unit],
             complete,
             timeout_ms=COMMAND_TIMEOUT_MS,
         )
@@ -253,6 +335,13 @@ class SystemdClient(QObject):
         if action not in ALLOWED_SERVER_ACTIONS:
             self.error_occurred.emit(
                 "Unsupported server operation."
+            )
+            return False
+
+        if not self._server_unit or self._server_unit not in self._allowed_units:
+            self.operation_state_changed.emit(
+                "rejected",
+                "Direct start/stop requires a configured systemd --user unit.",
             )
             return False
 
@@ -283,7 +372,7 @@ class SystemdClient(QObject):
 
         self._runner.run(
             "systemctl",
-            ["--user", action, SERVER_UNIT],
+            ["--user", action, self._server_unit],
             lambda result: self._control_command_done(
                 action, result
             ),

@@ -6,6 +6,7 @@ from leoworld_control_center.core.process import (
     redact_sensitive_text,
 )
 from leoworld_control_center.core.systemd import SERVER_UNIT
+from leoworld_control_center.models.profile import validate_service_unit
 
 DEFAULT_LOG_LIMIT = 500
 MAX_LOG_LIMIT = 5000
@@ -35,13 +36,33 @@ class JournalLogClient(QObject):
     follow_state_changed = Signal(bool)
     error_occurred = Signal(str)
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        unit_name: str = SERVER_UNIT,
+    ):
         super().__init__(parent)
         self._runner = AsyncCommandRunner(self)
+        self._unit_name = validate_service_unit(unit_name, allow_empty=True)
         self._history_in_flight = False
         self._follow_process: QProcess | None = None
         self._stopping_follow = False
         self._stdout_buffer = ""
+
+    @property
+    def unit_name(self) -> str:
+        return self._unit_name
+
+    def set_unit_name(self, unit_name: str) -> None:
+        validated = validate_service_unit(unit_name, allow_empty=True)
+        if validated == self._unit_name:
+            return
+        self.stop_follow()
+        self._runner.terminate_all()
+        self._history_in_flight = False
+        self._stdout_buffer = ""
+        self._unit_name = validated
 
     @property
     def is_following(self) -> bool:
@@ -55,6 +76,9 @@ class JournalLogClient(QObject):
         return self._runner.has_running_processes or self.is_following
 
     def fetch_history(self, limit: int = DEFAULT_LOG_LIMIT) -> bool:
+        if not self._unit_name:
+            self.history_loaded.emit([])
+            return False
         if self._history_in_flight:
             return False
 
@@ -63,7 +87,7 @@ class JournalLogClient(QObject):
         args = [
             "--user",
             "-u",
-            SERVER_UNIT,
+            self._unit_name,
             "-n",
             str(safe_limit),
             "--no-pager",
@@ -93,6 +117,8 @@ class JournalLogClient(QObject):
         return self._runner.run("journalctl", args, complete)
 
     def start_follow(self, initial_lines: int = 0) -> bool:
+        if not self._unit_name:
+            return False
         if self.is_following:
             return True
 
@@ -171,7 +197,7 @@ class JournalLogClient(QObject):
         args = [
             "--user",
             "-u",
-            SERVER_UNIT,
+            self._unit_name,
             "-n",
             str(safe_initial),
             "-f",

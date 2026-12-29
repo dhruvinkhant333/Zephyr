@@ -192,6 +192,9 @@ class RestorePage(BasePage):
         network_status: NetworkStatus | None | object = _UNSET,
         available_bytes: int | None | object = _UNSET,
         dest_available_bytes: int | None | object = _UNSET,
+        target_dir: Path | None | object = _UNSET,
+        unit_name: str | object = _UNSET,
+        port: int | object = _UNSET,
     ) -> None:
         if server_status is not _UNSET:
             self._server_status = server_status  # type: ignore[assignment]
@@ -201,6 +204,12 @@ class RestorePage(BasePage):
             self._available_bytes = available_bytes  # type: ignore[assignment]
         if dest_available_bytes is not _UNSET:
             self._dest_available_bytes = dest_available_bytes  # type: ignore[assignment]
+        if target_dir is not _UNSET:
+            self._target_dir = Path(target_dir) if target_dir is not None else None  # type: ignore[arg-type]
+        if unit_name is not _UNSET:
+            self._unit_name = str(unit_name or "")
+        if port is not _UNSET and isinstance(port, int):
+            self._port = port
         self._refresh_preflight()
 
     def _render_entries_table(self) -> None:
@@ -279,6 +288,8 @@ class RestorePage(BasePage):
             target_dir=self._target_dir,
             manual_steps_acknowledged=self.ack_checkbox.isChecked(),
             dest_available_bytes=self._dest_available_bytes,
+            unit_name=getattr(self, "_unit_name", "leoworld-26.4.service"),
+            port=getattr(self, "_port", 25565),
         )
         tone_map = {
             "blocked": "danger",

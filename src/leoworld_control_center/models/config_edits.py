@@ -22,6 +22,7 @@ class SafeServerTuning:
     difficulty: str | None = None
     white_list: bool | None = None
     enforce_whitelist: bool | None = None
+    enforce_secure_profile: bool | None = None
 
 
 LAPTOP_HOST_PLAY_PRESET = SafeServerTuning(

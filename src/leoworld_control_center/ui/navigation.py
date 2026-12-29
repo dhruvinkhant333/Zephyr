@@ -2,7 +2,9 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -10,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.models.profile import ServerProfile
 
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("overview", "Overview", "Dashboard summary of server and host health"),
@@ -37,6 +40,8 @@ class SidebarNav(QFrame):
 
     page_selected = Signal(str)
     advanced_mode_toggled = Signal(bool)
+    profile_selected = Signal(str)
+    import_profile_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -54,7 +59,33 @@ class SidebarNav(QFrame):
         subtitle = QLabel("HOST+PLAY HUB")
         subtitle.setObjectName("brandSubtitle")
         layout.addWidget(subtitle)
-        layout.addSpacing(24)
+        layout.addSpacing(12)
+
+        profile_row = QHBoxLayout()
+        profile_row.setContentsMargins(0, 0, 0, 0)
+        profile_row.setSpacing(6)
+        self.profile_combo = QComboBox()
+        self.profile_combo.setAccessibleName("Active server profile")
+        self.profile_combo.setAccessibleDescription(
+            "Switch the active Minecraft server profile monitored by Zephyr."
+        )
+        self.profile_combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
+
+        self.import_profile_button = QPushButton("+")
+        self.import_profile_button.setFixedWidth(30)
+        self.import_profile_button.setToolTip("Import an existing local Minecraft server")
+        self.import_profile_button.setAccessibleName("Import server profile")
+        self.import_profile_button.setAccessibleDescription(
+            "Open the Import Existing Server dialog to add another local server folder."
+        )
+        self.import_profile_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.import_profile_button.clicked.connect(self.import_profile_requested.emit)
+
+        profile_row.addWidget(self.profile_combo, 1)
+        profile_row.addWidget(self.import_profile_button)
+        layout.addLayout(profile_row)
+        layout.addSpacing(14)
 
         self._button_group = QButtonGroup(self)
         self._button_group.setExclusive(True)
@@ -110,6 +141,29 @@ class SidebarNav(QFrame):
 
     def _on_clicked(self, key: str) -> None:
         self.page_selected.emit(key)
+
+    def _on_profile_changed(self) -> None:
+        pid = self.profile_combo.currentData()
+        if isinstance(pid, str) and pid:
+            self.profile_selected.emit(pid)
+
+    def set_profiles(
+        self,
+        profiles: tuple[ServerProfile, ...],
+        active_profile_id: str,
+    ) -> None:
+        self.profile_combo.blockSignals(True)
+        try:
+            self.profile_combo.clear()
+            selected_idx = 0
+            for idx, profile in enumerate(profiles):
+                self.profile_combo.addItem(profile.name, profile.profile_id)
+                if profile.profile_id == active_profile_id:
+                    selected_idx = idx
+            if self.profile_combo.count() > 0:
+                self.profile_combo.setCurrentIndex(selected_idx)
+        finally:
+            self.profile_combo.blockSignals(False)
 
     @property
     def is_advanced_mode(self) -> bool:

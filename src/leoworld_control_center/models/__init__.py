@@ -21,6 +21,11 @@ from leoworld_control_center.models.performance import (
     HostMemoryStatus,
     HostPlayHeadroomStatus,
 )
+from leoworld_control_center.models.profile import (
+    ServerDirInspection,
+    ServerProfile,
+    default_legacy_profile,
+)
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -57,9 +62,12 @@ __all__ = [
     "OperationOutcome",
     "OperationResult",
     "SafeServerTuning",
+    "ServerDirInspection",
     "ServerProcessHealth",
+    "ServerProfile",
     "ServerReadiness",
     "ServerStatus",
     "StorageStatus",
     "TailscalePeer",
+    "default_legacy_profile",
 ]

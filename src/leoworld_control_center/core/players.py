@@ -704,6 +704,12 @@ class PlayerInventoryService(QObject):
     def server_dir(self) -> Path:
         return self._server_dir
 
+    def set_server_context(self, server_dir: str | Path, unit_name: str = "") -> None:
+        self._runner.terminate_all()
+        self._in_flight = False
+        self._server_dir = Path(server_dir)
+        self._unit_name = (unit_name or "").strip()
+
     @property
     def has_running_processes(self) -> bool:
         return self._runner.has_running_processes
@@ -862,7 +868,7 @@ class PlayerInventoryService(QObject):
             )
             self.inventory_received.emit(inventory)
 
-        if server_active is not True:
+        if server_active is not True or not self._unit_name:
             emit_result((), None)
             return True
 

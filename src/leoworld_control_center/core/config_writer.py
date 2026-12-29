@@ -39,6 +39,7 @@ EDITABLE_PROPERTY_KEYS = frozenset({
     "difficulty",
     "white-list",
     "enforce-whitelist",
+    "enforce-secure-profile",
 })
 
 ALLOWED_WRITE_FILENAMES = frozenset({
@@ -218,6 +219,13 @@ def _tuning_to_updates(
         if not isinstance(tuning.enforce_whitelist, bool):
             raise ValueError("enforce-whitelist must be a boolean.")
         updates["enforce-whitelist"] = "true" if tuning.enforce_whitelist else "false"
+
+    if tuning.enforce_secure_profile is not None:
+        if not isinstance(tuning.enforce_secure_profile, bool):
+            raise ValueError("enforce-secure-profile must be a boolean.")
+        updates["enforce-secure-profile"] = (
+            "true" if tuning.enforce_secure_profile else "false"
+        )
 
     # Defensive guard: never allow non-allowlisted keys such as server-ip.
     disallowed = set(updates) - EDITABLE_PROPERTY_KEYS

@@ -36,6 +36,7 @@ from leoworld_control_center.core.network import NetworkService
 from leoworld_control_center.core.notifications import NotificationService
 from leoworld_control_center.core.performance_history import PerformanceHistoryService
 from leoworld_control_center.core.players import PlayerInventoryService
+from leoworld_control_center.core.profiles import ProfileManager
 from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
     DEFAULT_SERVER_DIR,
@@ -74,15 +75,18 @@ from leoworld_control_center.models.performance import (
     PerformanceSnapshot,
     PerformanceThresholds,
 )
-from leoworld_control_center.models.players import PlayerInventory
+from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
+from leoworld_control_center.models.profile import ServerProfile
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
     ServerProcessHealth,
+    ServerReadiness,
     ServerStatus,
 )
 from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
+from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
 from leoworld_control_center.ui.navigation import (
     NAV_ITEMS,
     SIMPLE_NAV_KEYS,
@@ -114,6 +118,7 @@ class MainWindow(QMainWindow):
         settings_manager: SettingsManager | None = None,
         auto_start: bool = True,
         server_dir: Path | None = None,
+        profile_manager: ProfileManager | None = None,
     ):
         super().__init__()
 
@@ -121,19 +126,63 @@ class MainWindow(QMainWindow):
         self.resize(1140, 760)
         self.setMinimumSize(780, 560)
 
-        self._server_dir = Path(server_dir) if server_dir is not None else DEFAULT_SERVER_DIR
         self.settings_manager = settings_manager or SettingsManager(parent=self)
         self._settings: AppSettings = self.settings_manager.load()
 
-        self.systemd = SystemdClient(self)
-        self.logs = JournalLogClient(self)
-        self.backup_service = BackupService(parent=self)
+        if profile_manager is not None:
+            self.profile_manager = profile_manager
+        elif settings_manager is not None:
+            self.profile_manager = ProfileManager(
+                profiles_path=settings_manager.config_path.parent / "profiles.json",
+                parent=self,
+            )
+        else:
+            self.profile_manager = ProfileManager(parent=self)
+
+        active_profile = self.profile_manager.load()
+        if server_dir is not None:
+            active_profile = ServerProfile.from_mapping({
+                **active_profile.to_dict(),
+                "server_dir": str(Path(server_dir)),
+            })
+            self.profile_manager.add_profile(
+                active_profile, set_active=True, persist=False
+            )
+        self._active_profile: ServerProfile = active_profile
+        self._server_dir = Path(active_profile.server_dir)
+
+        managed_unit = (
+            active_profile.systemd_unit if active_profile.is_systemd_managed else ""
+        )
+        self.systemd = SystemdClient(
+            self,
+            server_unit=managed_unit,
+            backup_timer=active_profile.backup_timer,
+            backup_service=active_profile.backup_service,
+        )
+        self.logs = JournalLogClient(self, unit_name=managed_unit)
+        self.backup_service = BackupService(
+            backup_root=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
+            backup_service=active_profile.backup_service,
+            parent=self,
+        )
+        if not active_profile.backup_dir:
+            self.backup_service.set_context("", backup_service=active_profile.backup_service)
         self.backup_verifier = BackupVerificationService(parent=self)
-        self.storage_service = StorageService(parent=self)
-        self.network_service = NetworkService(parent=self)
+        self.storage_service = StorageService(
+            target_path=self._server_dir,
+            backup_dir=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
+            parent=self,
+        )
+        if not active_profile.backup_dir:
+            self.storage_service.set_paths(self._server_dir, "")
+        self.network_service = NetworkService(
+            parent=self, minecraft_port=active_profile.port
+        )
         self.server_diagnostics = ServerDiagnosticsService(self)
         self.player_service = PlayerInventoryService(
             server_dir=self._server_dir,
+            unit_name=managed_unit,
             owner_username=self._settings.owner_minecraft_username,
             parent=self,
         )
@@ -273,6 +322,13 @@ class MainWindow(QMainWindow):
         self.sidebar = SidebarNav()
         self.sidebar.page_selected.connect(self.navigate_to)
         self.sidebar.advanced_mode_toggled.connect(self._on_advanced_mode_toggled)
+        self.sidebar.profile_selected.connect(self._on_profile_selected)
+        self.sidebar.import_profile_requested.connect(self._on_import_profile_requested)
+        self.sidebar.set_profiles(
+            self.profile_manager.profiles,
+            self._active_profile.profile_id,
+        )
+        self.profile_manager.profiles_changed.connect(self.sidebar.set_profiles)
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageHost")
@@ -355,6 +411,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
         self._setup_shortcuts()
+        self.restore_page.update_preflight_context(
+            target_dir=self._server_dir,
+            unit_name=(
+                self._active_profile.systemd_unit
+                if self._active_profile.is_systemd_managed
+                else ""
+            ),
+            port=self._active_profile.port,
+        )
         self.navigate_to("overview")
 
     def _setup_shortcuts(self) -> None:
@@ -381,6 +446,112 @@ class MainWindow(QMainWindow):
         })
         self.settings_page.load_settings(updated)
         self._save_settings(updated)
+
+    def _on_import_profile_requested(self) -> None:
+        existing_ids = frozenset(p.profile_id for p in self.profile_manager.profiles)
+        dlg = ImportServerDialog(existing_ids=existing_ids, parent=self)
+        if dlg.exec() == dlg.DialogCode.Accepted and dlg.created_profile is not None:
+            new_profile = dlg.created_profile
+            if self.profile_manager.add_profile(new_profile, set_active=True):
+                self._apply_active_profile(new_profile)
+                self.statusBar().showMessage(f"Imported server profile: {new_profile.name}")
+            else:
+                self.show_error("Unable to save profiles.json.")
+
+    def _on_profile_selected(self, profile_id: str) -> None:
+        if profile_id == self._active_profile.profile_id:
+            return
+        profile = self.profile_manager.get_profile(profile_id)
+        if profile is None:
+            return
+        self.profile_manager.set_active_profile(profile_id, persist=self._auto_start)
+        self._apply_active_profile(profile)
+        self.statusBar().showMessage(f"Switched active server: {profile.name}")
+
+    def _apply_active_profile(self, profile: ServerProfile) -> None:
+        """Cleanly stop in-flight checks, clear stale state, and rebind services to profile."""
+        self._active_profile = profile
+        self._server_dir = Path(profile.server_dir)
+        managed_unit = profile.systemd_unit if profile.is_systemd_managed else ""
+
+        self.logs.stop_follow()
+        self._console_initialized = False
+        self.console_page.clear_view()
+
+        self.keep_awake_guard.sync_state(enabled=False, session_active=False)
+        self.empty_tracker.reset()
+        self.backup_on_stop.cancel()
+
+        self.systemd.set_units(
+            server_unit=managed_unit,
+            backup_timer=profile.backup_timer,
+            backup_service=profile.backup_service,
+        )
+        self.logs.set_unit_name(managed_unit)
+        self.network_service.set_minecraft_port(profile.port)
+        self.backup_service.set_context(
+            profile.backup_dir, backup_service=profile.backup_service
+        )
+        self.storage_service.set_paths(self._server_dir, profile.backup_dir)
+        self.player_service.set_server_context(self._server_dir, managed_unit)
+
+        # Clear cached state from previous profile so zero data leaks across servers.
+        self._operation_busy = False
+        self._server_active = None
+        self._last_server_status = None
+        self._last_health = None
+        self._network_status = None
+        self._remote_access = None
+        self._last_backup_service = None
+        self._last_backup_inventory = None
+        self._backup_available_bytes = None
+        self._storage_available_bytes = None
+        self._last_storage_available = None
+        self._last_heavy_refresh_mono = 0.0
+
+        empty_status = ServerStatus(
+            unit_name=managed_unit or f"{profile.name} (standalone)",
+            active_state="unknown",
+            sub_state="read-only" if not profile.is_systemd_managed else "checking",
+        )
+        self.overview_page.update_server(empty_status)
+        self.overview_page.update_readiness(ServerReadiness.UNKNOWN)
+        self.overview_page.update_server_health(ServerProcessHealth())
+        self.overview_page.update_players(
+            PlayerInventory(
+                server_dir=str(self._server_dir),
+                directory_exists=self._server_dir.is_dir(),
+                data_state=PlayerDataState.UNAVAILABLE,
+                state_label="Checking",
+                data_source_note="Switching server profile...",
+            )
+        )
+        self.players_page.update_players(
+            PlayerInventory(
+                server_dir=str(self._server_dir),
+                directory_exists=self._server_dir.is_dir(),
+                data_state=PlayerDataState.UNAVAILABLE,
+                state_label="Checking",
+                data_source_note="Switching server profile...",
+            )
+        )
+        self.server_page.update_server(empty_status)
+        self.restore_page.update_preflight_context(
+            server_status=None,
+            network_status=None,
+            available_bytes=None,
+            dest_available_bytes=None,
+            target_dir=self._server_dir,
+            unit_name=managed_unit,
+            port=profile.port,
+        )
+        self.sidebar.set_profiles(
+            self.profile_manager.profiles, profile.profile_id
+        )
+        self._update_control_buttons()
+        self.refresh_server_config()
+        if self._auto_start:
+            self.refresh_all()
 
     def navigate_to(self, key: str) -> None:
         page = self._pages.get(key)
@@ -790,7 +961,7 @@ class MainWindow(QMainWindow):
         self.backups_page.update_inventory(inventory)
         self.restore_page.update_inventory(inventory)
         dest_available = (
-            read_path_available_bytes(DEFAULT_SERVER_DIR)
+            read_path_available_bytes(self._server_dir)
             if self._auto_start
             else None
         )
@@ -829,7 +1000,7 @@ class MainWindow(QMainWindow):
         self.overview_page.update_storage(storage)
         self.storage_page.update_storage(storage)
         dest_available = (
-            read_path_available_bytes(DEFAULT_SERVER_DIR)
+            read_path_available_bytes(self._server_dir)
             if self._auto_start
             else None
         )
@@ -1050,7 +1221,11 @@ class MainWindow(QMainWindow):
                 self.backup_on_stop.cancel()
 
     def _update_control_buttons(self) -> None:
-        enabled = not self._operation_busy
+        systemd_ready = (
+            hasattr(self, "_active_profile")
+            and self._active_profile.is_systemd_managed
+        )
+        enabled = (not self._operation_busy) and systemd_ready
         active = self._server_active is True
 
         can_start = enabled and not active

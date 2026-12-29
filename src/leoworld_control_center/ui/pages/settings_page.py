@@ -214,13 +214,34 @@ class SettingsPage(BasePage):
             "Kick non-whitelisted players immediately when the whitelist reloads."
         )
 
+        self._secure_profile_online_mode: bool | None = None
+        self._secure_profile_value: bool = True
+        self.tuning_secure_profile_check = QCheckBox(
+            "Allow offline/non-Mojang chat (disable secure profile)"
+        )
+        self.tuning_secure_profile_check.setAccessibleName("Offline chat secure profile toggle")
+        self.tuning_secure_profile_check.setAccessibleDescription(
+            "Toggle enforce-secure-profile in server.properties so Minecraft 1.19+ offline clients can chat without Mojang signature errors."
+        )
+        self.tuning_secure_profile_check.toggled.connect(
+            self._on_secure_profile_toggled
+        )
+
+        self.tuning_secure_profile_warning = InfoBanner(
+            "Note: online-mode=false while enforce-secure-profile=true — Minecraft 1.19+ offline clients may see chat or join errors.",
+            "warning",
+        )
+        self.tuning_secure_profile_warning.hide()
+
         tuning_form.addRow("Max Players", self.tuning_max_players_spin)
         tuning_form.addRow("View Distance (chunks)", self.tuning_view_dist_spin)
         tuning_form.addRow("Simulation Distance (chunks)", self.tuning_sim_dist_spin)
         tuning_form.addRow("Difficulty", self.tuning_difficulty_combo)
         tuning_form.addRow("Whitelist", self.tuning_whitelist_check)
         tuning_form.addRow("", self.tuning_enforce_wl_check)
+        tuning_form.addRow("Signed Chat", self.tuning_secure_profile_check)
         tuning_card.body_layout.addLayout(tuning_form)
+        tuning_card.body_layout.addWidget(self.tuning_secure_profile_warning)
 
         tuning_actions = QHBoxLayout()
         tuning_actions.setSpacing(10)
@@ -555,6 +576,9 @@ class SettingsPage(BasePage):
             self.tuning_enforce_wl_check.setText(
                 "Enforce whitelist immediately (enforce-whitelist=true)"
             )
+            self.tuning_secure_profile_check.setText(
+                "Enforce Mojang signed chat (enforce-secure-profile=true)"
+            )
             if owner_label is not None:
                 owner_label.setText("Owner Minecraft Username")
             self.notifications_enabled_check.setText(
@@ -582,6 +606,9 @@ class SettingsPage(BasePage):
                 "Friends-only mode (only listed friends can join)"
             )
             self.tuning_enforce_wl_check.setText("Kick unlisted players immediately")
+            self.tuning_secure_profile_check.setText(
+                "Allow offline/non-Mojang chat (disable secure profile)"
+            )
             if owner_label is not None:
                 owner_label.setText("Your Minecraft Username")
             self.notifications_enabled_check.setText(
@@ -596,6 +623,32 @@ class SettingsPage(BasePage):
             self.notify_overload_check.setText(
                 "High CPU or memory warnings"
             )
+        self._sync_secure_profile_checkbox()
+
+    def _sync_secure_profile_checkbox(self) -> None:
+        self.tuning_secure_profile_check.blockSignals(True)
+        try:
+            adv = getattr(self, "_advanced_mode", False)
+            # Advanced checkbox directly represents enforce-secure-profile=true.
+            # Simple checkbox represents "Allow offline/non-Mojang chat" (inverse).
+            self.tuning_secure_profile_check.setChecked(
+                self._secure_profile_value if adv else (not self._secure_profile_value)
+            )
+        finally:
+            self.tuning_secure_profile_check.blockSignals(False)
+        self._update_secure_profile_warning()
+
+    def _on_secure_profile_toggled(self, checked: bool) -> None:
+        adv = getattr(self, "_advanced_mode", False)
+        self._secure_profile_value = bool(checked) if adv else (not bool(checked))
+        self._update_secure_profile_warning()
+
+    def _update_secure_profile_warning(self) -> None:
+        show_warn = (
+            self._secure_profile_online_mode is False
+            and self._secure_profile_value is True
+        )
+        self.tuning_secure_profile_warning.setVisible(show_warn)
 
     def load_settings(self, settings: AppSettings) -> None:
         self._updating_widgets = True
@@ -678,6 +731,10 @@ class SettingsPage(BasePage):
             self.tuning_whitelist_check.setChecked(config.whitelist)
         if config.enforce_whitelist is not None:
             self.tuning_enforce_wl_check.setChecked(config.enforce_whitelist)
+        self._secure_profile_online_mode = config.online_mode
+        if config.enforce_secure_profile is not None:
+            self._secure_profile_value = config.enforce_secure_profile
+        self._sync_secure_profile_checkbox()
         self.tuning_status_label.setText(
             "Current values loaded from server.properties. Restart required after applying changes."
             if getattr(self, "_advanced_mode", False)
@@ -692,6 +749,7 @@ class SettingsPage(BasePage):
             difficulty=str(self.tuning_difficulty_combo.currentData() or "normal"),
             white_list=self.tuning_whitelist_check.isChecked(),
             enforce_whitelist=self.tuning_enforce_wl_check.isChecked(),
+            enforce_secure_profile=self._secure_profile_value,
         )
         self.tuning_apply_requested.emit(tuning)
 

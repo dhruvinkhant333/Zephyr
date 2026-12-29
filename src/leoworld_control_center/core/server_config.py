@@ -21,6 +21,7 @@ ALLOWED_PROPERTY_KEYS = frozenset({
     "difficulty",
     "white-list",
     "enforce-whitelist",
+    "enforce-secure-profile",
     "enable-status",
     "enable-query",
     "hide-online-players",
@@ -54,6 +55,7 @@ class ServerConfigInfo:
     difficulty: str = ""
     whitelist: bool | None = None
     enforce_whitelist: bool | None = None
+    enforce_secure_profile: bool | None = None
     enable_status: bool | None = None
     enable_query: bool | None = None
     hide_online_players: bool | None = None
@@ -107,6 +109,7 @@ def read_server_config(server_dir: Path | None = None) -> ServerConfigInfo:
         difficulty=parsed.get("difficulty", ""),
         whitelist=_parse_bool(parsed.get("white-list")),
         enforce_whitelist=_parse_bool(parsed.get("enforce-whitelist")),
+        enforce_secure_profile=_parse_bool(parsed.get("enforce-secure-profile")),
         enable_status=_parse_bool(parsed.get("enable-status")),
         enable_query=_parse_bool(parsed.get("enable-query")),
         hide_online_players=_parse_bool(parsed.get("hide-online-players")),
