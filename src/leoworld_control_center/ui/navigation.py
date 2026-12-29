@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -42,6 +43,7 @@ class SidebarNav(QFrame):
     advanced_mode_toggled = Signal(bool)
     profile_selected = Signal(str)
     import_profile_requested = Signal()
+    create_profile_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -74,13 +76,13 @@ class SidebarNav(QFrame):
 
         self.import_profile_button = QPushButton("+")
         self.import_profile_button.setFixedWidth(30)
-        self.import_profile_button.setToolTip("Import an existing local Minecraft server")
-        self.import_profile_button.setAccessibleName("Import server profile")
+        self.import_profile_button.setToolTip("Create a new server or import an existing folder")
+        self.import_profile_button.setAccessibleName("Add or import server profile")
         self.import_profile_button.setAccessibleDescription(
-            "Open the Import Existing Server dialog to add another local server folder."
+            "Open a menu to create a new managed server or import an existing local server folder."
         )
         self.import_profile_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.import_profile_button.clicked.connect(self.import_profile_requested.emit)
+        self.import_profile_button.clicked.connect(self._show_profile_add_menu)
 
         profile_row.addWidget(self.profile_combo, 1)
         profile_row.addWidget(self.import_profile_button)
@@ -138,6 +140,17 @@ class SidebarNav(QFrame):
 
         self.set_advanced_mode(False)
         self.set_current_page("overview")
+
+    def _show_profile_add_menu(self) -> None:
+        menu = QMenu(self)
+        try:
+            create_act = menu.addAction("Create New Server...")
+            create_act.triggered.connect(self.create_profile_requested.emit)
+            import_act = menu.addAction("Import Existing Server...")
+            import_act.triggered.connect(self.import_profile_requested.emit)
+            menu.exec(self.import_profile_button.mapToGlobal(self.import_profile_button.rect().bottomLeft()))
+        finally:
+            menu.deleteLater()
 
     def _on_clicked(self, key: str) -> None:
         self.page_selected.emit(key)

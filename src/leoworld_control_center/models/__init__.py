@@ -26,6 +26,14 @@ from leoworld_control_center.models.profile import (
     ServerProfile,
     default_legacy_profile,
 )
+from leoworld_control_center.models.provisioning import (
+    AddonCategory,
+    CreateServerRequest,
+    CuratedAddonSpec,
+    DownloadArtifact,
+    InstalledAddonStatus,
+    ServerEngine,
+)
 from leoworld_control_center.models.runtime import JavaRuntimeInfo, JvmPreset
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
@@ -63,9 +71,15 @@ __all__ = [
     "OperationOutcome",
     "OperationResult",
     "SafeServerTuning",
+    "AddonCategory",
+    "CreateServerRequest",
+    "CuratedAddonSpec",
+    "DownloadArtifact",
+    "InstalledAddonStatus",
     "JavaRuntimeInfo",
     "JvmPreset",
     "ServerDirInspection",
+    "ServerEngine",
     "ServerProcessHealth",
     "ServerProfile",
     "ServerReadiness",

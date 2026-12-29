@@ -90,6 +90,7 @@ class OverviewPage(BasePage):
     clear_alerts_requested = Signal()
     join_address_copied = Signal(str)
     backup_on_stop_toggled = Signal(bool)
+    addons_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -170,6 +171,13 @@ class OverviewPage(BasePage):
         )
         self.invite_friends_button.clicked.connect(self.open_invite_dialog)
 
+        self.addons_button = QPushButton("Boosters && Add-ons")
+        self.addons_button.setAccessibleName("Open curated add-ons")
+        self.addons_button.setAccessibleDescription(
+            "Open curated Modrinth essentials for performance, crossplay, and offline safety."
+        )
+        self.addons_button.clicked.connect(self.addons_requested.emit)
+
         self.crossplay_badge = StatusBadge("Crossplay", "info")
         self.crossplay_badge.setAccessibleName("GeyserMC crossplay status")
         self.crossplay_badge.setAccessibleDescription(
@@ -183,6 +191,7 @@ class OverviewPage(BasePage):
         join_row.addWidget(self.crossplay_badge)
         join_row.addStretch()
         join_row.addWidget(self.copy_join_button)
+        join_row.addWidget(self.addons_button)
         join_row.addWidget(self.invite_friends_button)
         self.server_card.body_layout.addLayout(join_row)
 
@@ -384,6 +393,10 @@ class OverviewPage(BasePage):
     def set_advanced_mode(self, enabled: bool) -> None:
         adv = bool(enabled)
         self._advanced_mode = adv
+        if hasattr(self, "addons_button"):
+            self.addons_button.setText(
+                "Modrinth Essentials" if adv else "Boosters && Add-ons"
+            )
         self.app_card.setVisible(adv)
         self._footer_notice.setVisible(adv)
         for key in ("unit", "pid", "endpoint"):

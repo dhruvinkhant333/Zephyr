@@ -33,6 +33,7 @@ from leoworld_control_center.core.host_resources import (
 )
 from leoworld_control_center.core.logs import JournalLogClient
 from leoworld_control_center.core.managed_runner import ManagedServerRunner
+from leoworld_control_center.core.modrinth_addons import ModrinthAddonService
 from leoworld_control_center.core.network import NetworkService
 from leoworld_control_center.core.notifications import NotificationService
 from leoworld_control_center.core.performance_history import PerformanceHistoryService
@@ -44,6 +45,7 @@ from leoworld_control_center.core.server_config import (
     ServerConfigInfo,
     read_server_config,
 )
+from leoworld_control_center.core.server_creator import ServerCreationService
 from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
 from leoworld_control_center.core.session_automation import (
     BackupOnStopCoordinator,
@@ -87,6 +89,10 @@ from leoworld_control_center.models.server_status import (
 )
 from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
+from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
+from leoworld_control_center.ui.components.create_server_dialog import (
+    CreateServerDialog,
+)
 from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
 from leoworld_control_center.ui.navigation import (
     NAV_ITEMS,
@@ -203,6 +209,8 @@ class MainWindow(QMainWindow):
         self.keep_awake_guard = KeepAwakeGuard(parent=self)
         self.empty_tracker = EmptyServerTracker()
         self.backup_on_stop = BackupOnStopCoordinator()
+        self.creation_service = ServerCreationService(parent=self)
+        self.addons_service = ModrinthAddonService(parent=self)
 
         self._auto_start = auto_start
         self._operation_busy = False
@@ -336,6 +344,7 @@ class MainWindow(QMainWindow):
         self.sidebar.advanced_mode_toggled.connect(self._on_advanced_mode_toggled)
         self.sidebar.profile_selected.connect(self._on_profile_selected)
         self.sidebar.import_profile_requested.connect(self._on_import_profile_requested)
+        self.sidebar.create_profile_requested.connect(self._on_create_profile_requested)
         self.sidebar.set_profiles(
             self.profile_manager.profiles,
             self._active_profile.profile_id,
@@ -386,6 +395,7 @@ class MainWindow(QMainWindow):
         self.overview_page.backup_on_stop_toggled.connect(
             self._on_backup_on_stop_toggled
         )
+        self.overview_page.addons_requested.connect(self._on_addons_requested)
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -472,6 +482,41 @@ class MainWindow(QMainWindow):
         })
         self.settings_page.load_settings(updated)
         self._save_settings(updated)
+
+    def _on_create_profile_requested(self) -> None:
+        if self.managed_runner.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                f"{self._active_profile.name} is currently running.\n\n"
+                "Stop the managed server before creating and switching to a new server.",
+            )
+            return
+        existing_ids = frozenset(p.profile_id for p in self.profile_manager.profiles)
+        dlg = CreateServerDialog(
+            self.creation_service,
+            existing_ids=existing_ids,
+            default_hardware_profile=self._settings.hardware_profile,
+            parent=self,
+        )
+        if dlg.exec() == dlg.DialogCode.Accepted and dlg.created_profile is not None:
+            new_profile = dlg.created_profile
+            if self.profile_manager.add_profile(new_profile, set_active=True):
+                self._apply_active_profile(new_profile)
+                self.statusBar().showMessage(f"Created server profile: {new_profile.name}")
+            else:
+                self.show_error("Unable to save profiles.json.")
+
+    def _on_addons_requested(self) -> None:
+        dlg = AddonsDialog(
+            self.addons_service,
+            self._server_dir,
+            mc_version=self._active_profile.minecraft_version,
+            advanced_mode=(self._settings.ui_mode == "advanced"),
+            parent=self,
+        )
+        dlg.addons_changed.connect(self.refresh_server_config)
+        dlg.exec()
 
     def _on_import_profile_requested(self) -> None:
         existing_ids = frozenset(p.profile_id for p in self.profile_manager.profiles)
@@ -1604,6 +1649,10 @@ class MainWindow(QMainWindow):
             self.network_service.cleanup()
         if hasattr(self, "keep_awake_guard"):
             self.keep_awake_guard.cleanup()
+        if hasattr(self, "creation_service"):
+            self.creation_service.cleanup()
+        if hasattr(self, "addons_service"):
+            self.addons_service.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()
