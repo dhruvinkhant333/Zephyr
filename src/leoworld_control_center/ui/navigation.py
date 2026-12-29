@@ -47,11 +47,11 @@ class SidebarNav(QFrame):
         layout.setContentsMargins(16, 24, 16, 18)
         layout.setSpacing(4)
 
-        brand = QLabel("LEOWORLD")
+        brand = QLabel("ZEPHYR")
         brand.setObjectName("brand")
         layout.addWidget(brand)
 
-        subtitle = QLabel("CONTROL CENTER")
+        subtitle = QLabel("HOST+PLAY HUB")
         subtitle.setObjectName("brandSubtitle")
         layout.addWidget(subtitle)
         layout.addSpacing(24)
@@ -97,7 +97,7 @@ class SidebarNav(QFrame):
         layout.addWidget(self.advanced_mode_toggle)
         layout.addSpacing(8)
 
-        version_label = QLabel(f"LeoWorld CC  ·  v{__version__}")
+        version_label = QLabel(f"Zephyr  ·  v{__version__}")
         version_label.setObjectName("muted")
         layout.addWidget(version_label)
 

@@ -44,7 +44,7 @@ class InviteFriendsDialog(QDialog):
         parent: QWidget | None = None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Invite Friends — LeoWorld Host+Play")
+        self.setWindowTitle("Invite Friends — Zephyr Host+Play")
         self.setMinimumWidth(520)
         self.resize(580, 560)
         self._join_address = join_address

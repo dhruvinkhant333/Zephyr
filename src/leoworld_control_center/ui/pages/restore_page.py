@@ -64,7 +64,7 @@ class RestorePage(BasePage):
         self.header.add_action(self.refresh_button)
 
         self.warning_banner = InfoBanner(
-            f"Automated restore execution is disabled in LeoWorld Control Center v{__version__}. "
+            f"Automated restore execution is disabled in Zephyr v{__version__}. "
             "This page is strictly read-only: existing world and server files are never overwritten or deleted.",
             "warning",
         )

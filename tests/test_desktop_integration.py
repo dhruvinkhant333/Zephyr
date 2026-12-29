@@ -13,7 +13,7 @@ def test_app_version_and_desktop_metadata(qapp):
 
     icon = configure_application(qapp)
     assert qapp.desktopFileName() == APP_ID
-    assert qapp.applicationName() == "LeoWorld Control Center"
+    assert qapp.applicationName() == "Zephyr"
     assert qapp.applicationVersion() == "0.3.0"
     assert not icon.isNull()
     assert not resolve_app_icon().isNull()
@@ -30,7 +30,7 @@ def test_packaging_files_exist_and_desktop_entry_validates():
     assert icon.is_file()
 
     content = desktop.read_text(encoding="utf-8")
-    assert "Name=LeoWorld Control Center" in content
+    assert "Name=Zephyr" in content
     assert f"Icon={APP_ID}" in content
     assert f"StartupWMClass={APP_ID}" in content
 

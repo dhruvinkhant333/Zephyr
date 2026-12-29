@@ -268,7 +268,7 @@ class SettingsPage(BasePage):
         self.theme_combo = QComboBox()
         self.theme_combo.setAccessibleName("Application theme")
         self.theme_combo.setAccessibleDescription(
-            "Select the dark color theme used across LeoWorld Control Center."
+            "Select the dark color theme used across Zephyr."
         )
         for key in VALID_THEMES:
             self.theme_combo.addItem(THEMES[key].label, key)
@@ -500,7 +500,7 @@ class SettingsPage(BasePage):
 
         self.diag_card = Card("APPLICATION & DIAGNOSTICS")
         self.diag_kv = KeyValueGrid()
-        self.diag_kv.add_row("app", "Application", f"LeoWorld Control Center v{__version__}")
+        self.diag_kv.add_row("app", "Application", f"Zephyr v{__version__}")
         self.diag_kv.add_row("config", "Settings Storage", config_path or "—")
         self.diag_kv.add_row(
             "python",

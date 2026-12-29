@@ -15,7 +15,7 @@ from leoworld_control_center.models.session import (
 INHIBIT_PROGRAM = "systemd-inhibit"
 INHIBIT_ARGS: tuple[str, ...] = (
     "--what=sleep",
-    "--who=LeoWorld Control Center",
+    "--who=Zephyr",
     "--why=Minecraft Host+Play session active",
     "--mode=block",
     "sleep",

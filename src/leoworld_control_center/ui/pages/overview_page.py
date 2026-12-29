@@ -311,7 +311,7 @@ class OverviewPage(BasePage):
 
         self.app_card = Card("APPLICATION & ENVIRONMENT")
         self.app_kv = KeyValueGrid()
-        self.app_kv.add_row("version", "LeoWorld CC", f"v{__version__}")
+        self.app_kv.add_row("version", "Zephyr", f"v{__version__}")
         self.app_kv.add_row("minecraft", "Server Runtime", "Fabric 26.4 · Loader 0.20.1 · OpenJDK 25")
         self.app_kv.add_row(
             "platform",

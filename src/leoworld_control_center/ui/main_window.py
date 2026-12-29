@@ -117,7 +117,7 @@ class MainWindow(QMainWindow):
     ):
         super().__init__()
 
-        self.setWindowTitle("LeoWorld Control Center")
+        self.setWindowTitle("Zephyr — Host+Play Hub")
         self.resize(1140, 760)
         self.setMinimumSize(780, 560)
 
@@ -1279,4 +1279,4 @@ class MainWindow(QMainWindow):
 
     def show_error(self, message: str) -> None:
         self.statusBar().showMessage("An operation needs attention.")
-        QMessageBox.warning(self, "LeoWorld Control Center", message)
+        QMessageBox.warning(self, "Zephyr", message)

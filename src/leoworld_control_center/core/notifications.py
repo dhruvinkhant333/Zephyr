@@ -125,7 +125,7 @@ class NotificationService(QObject):
                 tray = QSystemTrayIcon(tray_parent or self.parent())
                 if not self._icon.isNull():
                     tray.setIcon(self._icon)
-                tray.setToolTip("LeoWorld Control Center")
+                tray.setToolTip("Zephyr")
                 menu = QMenu(tray_parent)
                 open_act = QAction("Open Control Center", menu)
                 open_act.triggered.connect(self.activate_window_requested.emit)

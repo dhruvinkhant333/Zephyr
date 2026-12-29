@@ -1,13 +1,13 @@
-# LeoWorld Control Center
+# Zephyr
 
-Local-first desktop management and diagnostics platform for Minecraft servers on Fedora Linux / KDE Plasma, built with Python, PySide6 (Qt 6), and systemd user services.
+Local-first Minecraft **Host+Play Hub** desktop application for Fedora Linux / KDE Plasma, built with Python, PySide6 (Qt 6), and systemd user services.
 
-> **Current Status:** `v0.2.0` is the latest committed release. Work on `feat/host-play-hub` adds the **Host+Play Session Hub**, **Simple vs Advanced Mode**, hardware presets, safe atomic `server.properties` / `whitelist.json` controls, session automation (`KeepAwakeGuard`, `EmptyServerTracker`, `BackupOnStopCoordinator`), tiered/idle-aware polling, Minecraft 26.x backup verification, single-pass `du -d 3` snapshot sizing, and read-only GeyserMC crossplay/invite guidance on top of the `v0.3.0` foundation (pending owner review, commit, tag, and publication).
+> **Current Status:** `v0.2.0` is the latest committed release. Work on `feat/host-play-hub` rebrands the UI to **Zephyr** and adds the **Host+Play Session Hub**, **Simple vs Advanced Mode**, hardware presets, safe atomic `server.properties` / `whitelist.json` controls, session automation (`KeepAwakeGuard`, `EmptyServerTracker`, `BackupOnStopCoordinator`), tiered/idle-aware polling, Minecraft 26.x backup verification, single-pass `du -d 3` snapshot sizing, and read-only GeyserMC crossplay/invite guidance on top of the `v0.3.0` foundation (pending owner review, commit, tag, and publication). Legacy `systemd --user` unit defaults remain `leoworld-26.4.service` / `leoworld-backup.service` until multi-profile adapters land.
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
 
 ## What It Does
 
-LeoWorld Control Center monitors and safely manages an existing `systemd --user` Minecraft server without duplicating process managers, modifying backup retention scripts, binding servers to public interfaces, or exposing authentication secrets.
+Zephyr monitors and safely manages an existing `systemd --user` Minecraft server without duplicating process managers, modifying backup retention scripts, binding servers to public interfaces, or exposing authentication secrets.
 
 - **Server Lifecycle (`v0.1.0+`)**: Read-only telemetry via `systemctl --user`, Java process verification (`ps`), and explicitly confirmed Start / Graceful Stop / Restart controls with post-action state verification.
 - **Live Console (`v0.1.0+`)**: Read-only `journalctl` viewer with history buffering, live follow mode, pause/resume, visible-line search, and safe subprocess cleanup on exit.

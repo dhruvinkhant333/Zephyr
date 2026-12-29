@@ -9,13 +9,15 @@
   <developer id="org.leoworld">
     <name>LeoWorld</name>
   </developer>
-  <name>LeoWorld Control Center</name>
-  <summary>Native Fedora KDE control center for the LeoWorld Minecraft server</summary>
+  <name>Zephyr</name>
+  <summary>Local-first Minecraft Host+Play Hub for Fedora KDE</summary>
   <description>
     <p>
-      LeoWorld Control Center (LeoWorld CC) is a local-first PySide6 desktop
-      application for monitoring and safely managing an existing systemd-based
-      Minecraft server, backup schedule, storage health, and private network status.
+      Zephyr is a local-first PySide6 desktop Host+Play Hub for managing
+      Minecraft sessions, friends whitelists, automated backups, storage health,
+      and private network status on Fedora Linux / KDE Plasma. Legacy systemd
+      unit defaults remain leoworld-26.4.service and leoworld-backup.service
+      until multi-profile adapters land.
     </p>
   </description>
   <launchable type="desktop-id">org.leoworld.ControlCenter.desktop</launchable>
