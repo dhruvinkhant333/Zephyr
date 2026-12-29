@@ -39,6 +39,7 @@ class SystemdClient(QObject):
     status_received = Signal(dict)
     backup_timer_received = Signal(dict)
     backup_service_received = Signal(dict)
+    backup_triggered = Signal(bool, str)
     operation_finished = Signal(str, bool, str)
     operation_result = Signal(object)
     operation_state_changed = Signal(str, str)
@@ -54,6 +55,7 @@ class SystemdClient(QObject):
 
         self._backup_refresh_in_flight = False
         self._backup_service_refresh_in_flight = False
+        self._backup_trigger_in_flight = False
 
         self._active_operation = None
         self._target_state = None
@@ -212,6 +214,40 @@ class SystemdClient(QObject):
         self._runner.run(
             "systemctl", args, complete, timeout_ms=COMMAND_TIMEOUT_MS
         )
+
+    def trigger_backup(self) -> bool:
+        """Start the existing allowlisted leoworld-backup.service unit once."""
+        if self._backup_trigger_in_flight:
+            self.operation_state_changed.emit(
+                "rejected",
+                "A backup trigger request is already in progress.",
+            )
+            return False
+
+        self._backup_trigger_in_flight = True
+
+        def complete(result: CommandResult) -> None:
+            self._backup_trigger_in_flight = False
+            if result.succeeded:
+                self.backup_triggered.emit(
+                    True,
+                    f"Triggered {BACKUP_SERVICE}.",
+                )
+            else:
+                msg = (
+                    result.stderr.strip()
+                    or f"Failed to trigger {BACKUP_SERVICE}."
+                )
+                self.backup_triggered.emit(False, msg)
+                self.error_occurred.emit(msg)
+
+        self._runner.run(
+            "systemctl",
+            ["--user", "start", BACKUP_SERVICE],
+            complete,
+            timeout_ms=COMMAND_TIMEOUT_MS,
+        )
+        return True
 
     def control_server(self, action: str):
         if action not in ALLOWED_SERVER_ACTIONS:

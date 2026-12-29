@@ -462,7 +462,15 @@ def _detect_layout(
 
     lvl = snapshot_dir / "level.dat"
     reg = snapshot_dir / "region"
-    if lvl.exists() or lvl.is_symlink() or reg.is_dir() or reg.is_symlink():
+    modern_reg = snapshot_dir / "dimensions" / "minecraft" / "overworld" / "region"
+    if (
+        lvl.exists()
+        or lvl.is_symlink()
+        or reg.is_dir()
+        or reg.is_symlink()
+        or modern_reg.is_dir()
+        or modern_reg.is_symlink()
+    ):
         return "world_only", None, snapshot_dir
 
     return "unknown", None, None
@@ -554,14 +562,28 @@ def verify_backup_snapshot(
     elif not level_ok:
         issues.append(f"world/level.dat: {level_status}")
 
+    classic_region = world_root / "region"
+    modern_region = world_root / "dimensions" / "minecraft" / "overworld" / "region"
+    region_label = "world/region/"
     region_status, region_count, region_ok, region_unreadable = _check_region_dir(
-        snapshot_dir, world_root / "region"
+        snapshot_dir, classic_region
     )
+    if region_status == "missing" and not region_unreadable:
+        m_status, m_count, m_ok, m_unreadable = _check_region_dir(
+            snapshot_dir, modern_region
+        )
+        if m_status != "missing" or m_unreadable:
+            region_status = m_status
+            region_count = m_count
+            region_ok = m_ok
+            region_unreadable = m_unreadable
+            region_label = "world/dimensions/minecraft/overworld/region/"
+
     if region_unreadable:
         unreadable_found = True
-        issues.append(f"world/region/: {region_status}")
+        issues.append(f"{region_label}: {region_status}")
     elif not region_ok:
-        issues.append(f"world/region/: {region_status}")
+        issues.append(f"{region_label}: {region_status}")
 
     props_status = "n/a (world-only snapshot)"
     wl_status = "n/a (world-only snapshot)"
@@ -620,14 +642,19 @@ def verify_backup_snapshot(
         summary = "Incomplete: " + "; ".join(issues)
     else:
         state = BackupVerificationState.VERIFIED_STRUCTURE
+        reg_summary = (
+            "dimensions/minecraft/overworld/region/*.mca"
+            if "dimensions/" in region_label
+            else "region/*.mca"
+        )
         if server_root is not None:
             summary = (
-                "Verified structure (level.dat, region/*.mca, server.properties, and metadata present; "
+                f"Verified structure (level.dat, {reg_summary}, server.properties, and metadata present; "
                 "not a live boot/restorability guarantee)."
             )
         else:
             summary = (
-                "Verified world-only structure (level.dat and region/*.mca present; "
+                f"Verified world-only structure (level.dat and {reg_summary} present; "
                 "server configs excluded)."
             )
 

@@ -4,6 +4,7 @@ import sys
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -49,6 +50,12 @@ from leoworld_control_center.models.server_status import (
     ServerStatus,
     format_duration_seconds,
 )
+from leoworld_control_center.models.session import (
+    CrossplayStatus,
+    EmptyServerCountdown,
+    KeepAwakeState,
+    KeepAwakeStatus,
+)
 from leoworld_control_center.models.settings import HARDWARE_PROFILE_LABELS
 from leoworld_control_center.ui.components import (
     Card,
@@ -57,6 +64,7 @@ from leoworld_control_center.ui.components import (
     MetricTile,
     StatusBadge,
 )
+from leoworld_control_center.ui.components.invite_dialog import InviteFriendsDialog
 from leoworld_control_center.ui.pages.base import BasePage
 from leoworld_control_center.ui.pages.helpers import (
     configure_readonly_table,
@@ -81,6 +89,7 @@ class OverviewPage(BasePage):
     control_requested = Signal(str)
     clear_alerts_requested = Signal()
     join_address_copied = Signal(str)
+    backup_on_stop_toggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(
@@ -94,6 +103,10 @@ class OverviewPage(BasePage):
         self._server_port = "25565"
         self._remote_access: RemoteAccessAssessment | None = None
         self._host_ram_warn_bytes = DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES
+        self._online_mode: bool | None = None
+        self._whitelist_enabled: bool | None = None
+        self._crossplay = CrossplayStatus()
+        self._advanced_mode = False
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh dashboard")
@@ -150,12 +163,53 @@ class OverviewPage(BasePage):
         )
         self.copy_join_button.clicked.connect(self._copy_join_address)
 
+        self.invite_friends_button = QPushButton("Invite Friends")
+        self.invite_friends_button.setAccessibleName("Invite friends guide")
+        self.invite_friends_button.setAccessibleDescription(
+            "Open cross-platform friend invite steps, safety warnings, and crossplay notes."
+        )
+        self.invite_friends_button.clicked.connect(self.open_invite_dialog)
+
+        self.crossplay_badge = StatusBadge("Crossplay", "info")
+        self.crossplay_badge.setAccessibleName("GeyserMC crossplay status")
+        self.crossplay_badge.setAccessibleDescription(
+            "Indicates whether GeyserMC crossplay JAR was detected in mods or plugins."
+        )
+        self.crossplay_badge.hide()
+
         join_row.addWidget(join_title)
         join_row.addWidget(self.join_address_label)
         join_row.addWidget(self.join_mode_badge)
+        join_row.addWidget(self.crossplay_badge)
         join_row.addStretch()
         join_row.addWidget(self.copy_join_button)
+        join_row.addWidget(self.invite_friends_button)
         self.server_card.body_layout.addLayout(join_row)
+
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(10)
+        self.keep_awake_badge = StatusBadge("Keep-Awake: Idle", "neutral")
+        self.keep_awake_badge.setAccessibleName("Host keep-awake status")
+        self.keep_awake_badge.setAccessibleDescription(
+            "Shows whether systemd-inhibit is blocking sleep during the active session."
+        )
+        self.auto_stop_badge = StatusBadge("Auto-Stop: Off", "neutral")
+        self.auto_stop_badge.setAccessibleName("Auto-stop on empty countdown")
+        self.auto_stop_badge.setAccessibleDescription(
+            "Shows remaining countdown before stopping an SLP-verified empty server."
+        )
+        self.backup_on_stop_check = QCheckBox("Backup on Stop")
+        self.backup_on_stop_check.setAccessibleName("Backup on stop toggle")
+        self.backup_on_stop_check.setAccessibleDescription(
+            "Automatically trigger leoworld-backup.service once after the server stops and port 25565 is free."
+        )
+        self.backup_on_stop_check.toggled.connect(self.backup_on_stop_toggled.emit)
+
+        auto_row.addWidget(self.keep_awake_badge)
+        auto_row.addWidget(self.auto_stop_badge)
+        auto_row.addWidget(self.backup_on_stop_check)
+        auto_row.addStretch()
+        self.server_card.body_layout.addLayout(auto_row)
 
         self.server_kv = KeyValueGrid()
         self.server_kv.add_row("unit", "Systemd Unit", "leoworld-26.4.service")
@@ -318,11 +372,81 @@ class OverviewPage(BasePage):
         self.page_layout.addWidget(notice)
         self.page_layout.addStretch()
 
+        self.set_advanced_mode(False)
+
     @staticmethod
     def _qt_version() -> str:
         from PySide6.QtCore import qVersion
 
         return qVersion()
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        self._advanced_mode = bool(enabled)
+        self.app_card.setVisible(self._advanced_mode)
+        for key in ("unit", "pid", "endpoint"):
+            self.server_kv.set_row_visible(key, self._advanced_mode)
+        self.storage_kv.set_row_visible("filesystem", self._advanced_mode)
+        self.network_kv.set_row_visible("listener", self._advanced_mode)
+
+    def build_invite_dialog(self) -> InviteFriendsDialog:
+        dialog = InviteFriendsDialog(
+            join_address=self._join_address,
+            join_mode=self._join_mode,
+            online_mode=self._online_mode,
+            whitelist_enabled=self._whitelist_enabled,
+            crossplay=self._crossplay,
+            parent=self,
+        )
+        dialog.address_copied.connect(self.join_address_copied.emit)
+        return dialog
+
+    def open_invite_dialog(self) -> None:
+        dialog = self.build_invite_dialog()
+        dialog.exec()
+
+    def update_crossplay(self, status: CrossplayStatus) -> None:
+        self._crossplay = status
+        if status.geyser_detected:
+            self.crossplay_badge.set_state(
+                f"Java TCP {status.java_port} + Bedrock UDP {status.bedrock_udp_port}",
+                "info",
+            )
+            self.crossplay_badge.setToolTip(status.note)
+            self.crossplay_badge.show()
+        else:
+            self.crossplay_badge.hide()
+
+    def update_keep_awake(self, status: KeepAwakeStatus) -> None:
+        labels = {
+            KeepAwakeState.ACTIVE: ("Keep-Awake: Active", "success"),
+            KeepAwakeState.INACTIVE: ("Keep-Awake: Idle", "neutral"),
+            KeepAwakeState.UNAVAILABLE: ("Keep-Awake: Unavailable", "warning"),
+            KeepAwakeState.ERROR: ("Keep-Awake: Error", "danger"),
+        }
+        text, tone = labels.get(status.state, ("Keep-Awake: Idle", "neutral"))
+        self.keep_awake_badge.set_state(text, tone)
+        if status.detail:
+            self.keep_awake_badge.setToolTip(status.detail)
+
+    def update_empty_countdown(self, countdown: EmptyServerCountdown) -> None:
+        if countdown.threshold_minutes == 0:
+            self.auto_stop_badge.set_state("Auto-Stop: Off", "neutral")
+        elif countdown.active and countdown.remaining_seconds is not None:
+            mins, secs = divmod(max(0, countdown.remaining_seconds), 60)
+            tone = "warning" if mins < 5 else "info"
+            self.auto_stop_badge.set_state(f"Auto-Stop: {mins}m {secs:02d}s", tone)
+        else:
+            self.auto_stop_badge.set_state(
+                f"Auto-Stop: {countdown.threshold_minutes}m ({countdown.reason or 'Waiting'})",
+                "neutral",
+            )
+
+    def set_backup_on_stop_checked(self, enabled: bool) -> None:
+        self.backup_on_stop_check.blockSignals(True)
+        try:
+            self.backup_on_stop_check.setChecked(bool(enabled))
+        finally:
+            self.backup_on_stop_check.blockSignals(False)
 
     def _copy_join_address(self) -> None:
         clipboard = QApplication.clipboard()
@@ -407,6 +531,9 @@ class OverviewPage(BasePage):
     def update_server(self, status: ServerStatus) -> None:
         self.server_kv.set_value("unit", status.unit_name)
         self.server_kv.set_value("pid", status.display_pid)
+        self.server_kv.set_label(
+            "started", "Started" if status.is_active else "Last Started"
+        )
         self.server_kv.set_value("started", status.display_started)
         if status.memory_current_bytes is not None:
             self.memory_tile.set_value(format_bytes(status.memory_current_bytes))
@@ -512,6 +639,8 @@ class OverviewPage(BasePage):
             self.server_kv.set_value("load", snapshot.overall_summary)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
+        self._online_mode = config.online_mode if config.exists else None
+        self._whitelist_enabled = config.whitelist if config.exists else None
         if not config.exists:
             self.server_kv.set_value("auth", "Unavailable (server.properties not found)")
             self.auth_banner.hide()

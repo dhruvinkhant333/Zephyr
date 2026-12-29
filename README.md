@@ -2,7 +2,7 @@
 
 Local-first desktop management and diagnostics platform for Minecraft servers on Fedora Linux / KDE Plasma, built with Python, PySide6 (Qt 6), and systemd user services.
 
-> **Current Status:** `v0.2.0` is the latest committed release. `v0.3.0` (Stages 1–5: Remote Access Diagnostics, Player & Offline Identity Visibility, Performance History & Overload Alerts, Backup Verification & Restore Preflight, Desktop Notifications & Async UX) is implemented and release-prepared on `feature/v0.3-secure-remote-platform`, pending owner review, sanitized public-history construction, commit, tag, and publication (not yet publicly released).
+> **Current Status:** `v0.2.0` is the latest committed release. Work on `feat/host-play-hub` adds the **Host+Play Session Hub**, **Simple vs Advanced Mode**, hardware presets, safe atomic `server.properties` / `whitelist.json` controls, session automation (`KeepAwakeGuard`, `EmptyServerTracker`, `BackupOnStopCoordinator`), tiered/idle-aware polling, Minecraft 26.x backup verification, single-pass `du -d 3` snapshot sizing, and read-only GeyserMC crossplay/invite guidance on top of the `v0.3.0` foundation (pending owner review, commit, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
 
 ## What It Does
@@ -16,6 +16,8 @@ LeoWorld Control Center monitors and safely manages an existing `systemd --user`
 - **Player & Offline Identity Visibility (`v0.3.0` prepared)**: Read-only localhost SLP sampling, bounded non-chat journal session parsing, `whitelist.json` / `ops.json` / `usercache.json` inspection, and offline-mode UUIDv3 case-sensitivity diagnostics — strictly excluding authentication mod secret files.
 - **Performance History & Overload Alerts (`v0.3.0` prepared)**: Monotonic-interval CPU calculation, cgroup memory tracking, bounded local trend history, Qt sparkline charts, sustained hysteresis overload detection, and recovery tracking.
 - **Backup Verification & Restore Preflight (`v0.3.0` prepared)**: Non-destructive snapshot structural verification (metadata-only `stat`/`lstat` on auth config, symlink escape protection, `.mca` checks) and read-only restore readiness checklist with copyable CLI recovery steps.
+- **Host+Play Session Hub (`feat/host-play-hub`)**: Calm **Simple Mode** default (4 focused tabs: Overview, Players, Backups, Settings) with an **Advanced Mode** toggle revealing all 10 diagnostic tabs unchanged; server readiness classification (`Stopped`, `Loading World...`, `Ready for Players`, `Stopping...`, `Failed`, `Unknown`), host RAM headroom warning before Start, **Copy Join Address** (`Private Tailnet` vs `Local-Only`), cross-platform **Invite Friends** dialog with read-only GeyserMC crossplay detection, hardware presets (`Host+Play Laptop (5-8 Players)` / `Dedicated / High-Spec`), **Keep-Awake** (`systemd-inhibit`), **Auto-Stop on Empty** (SLP-verified), and **Backup on Stop** (`leoworld-backup.service`).
+- **Safe Atomic Config & Whitelist Controls (`feat/host-play-hub`)**: Diff preview, explicit confirmation, `.pre-change-<timestamp>` backup copy, `O_NOFOLLOW` symlink guards, atomic `os.replace()` + post-write verification for narrow `server.properties` tuning keys and exact-case `whitelist.json` Add/Remove (never touching `server-ip` or `offline-utils-auth.json`).
 - **Notifications & Desktop Polish (`v0.3.0` prepared)**: Deduplicated cooldown-gated desktop alerts, optional system tray fallback, secret redaction in alert text, and off-thread snapshot verification.
 
 ## Supported Platform & Requirements

@@ -43,6 +43,9 @@ class PlayersPage(BasePage):
         )
 
         self._last_config: ServerConfigInfo | None = None
+        self._advanced_mode = False
+        self._has_auth_warning = False
+        self._has_identity_warnings = False
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh player and access inventory")
@@ -52,13 +55,11 @@ class PlayersPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        notice = InfoBanner(
-            "Safe edits: adding or removing friends in whitelist.json always shows a diff preview, "
-            "requires confirmation, writes a .pre-change backup, and replaces the file atomically. "
-            "ops.json, usercache.json, and offline-utils-auth.json are never modified or read.",
+        self.notice_banner = InfoBanner(
+            "Safe edits: adding/removing friends previews changes, saves a .pre-change backup, and writes atomically.",
             "info",
         )
-        self.page_layout.addWidget(notice)
+        self.page_layout.addWidget(self.notice_banner)
 
         self.auth_banner = InfoBanner("", "warning")
         self.auth_banner.hide()
@@ -104,39 +105,8 @@ class PlayersPage(BasePage):
         self.online_card.body_layout.addWidget(self.journal_evidence_label)
         self.page_layout.addWidget(self.online_card)
 
-        self.policy_badge = StatusBadge("Checking", "neutral")
-        self.policy_card = Card(
-            "ACCESS POLICY & IDENTITY DIAGNOSTICS", accessory=self.policy_badge
-        )
-        self.policy_kv = KeyValueGrid()
-        self.policy_kv.add_row("owner", "Owner-Confirmed Identity", "Checking...")
-        self.policy_kv.add_row("owner_wl", "Owner UUID in Whitelist", "Checking...")
-        self.policy_kv.add_row("owner_ops", "Owner UUID in Operators", "Checking...")
-        self.policy_kv.add_row("auth", "Authentication Mode (online-mode)", "Checking...")
-        self.policy_kv.add_row("whitelist_cfg", "Whitelist Enforcement", "Checking...")
-        self.policy_kv.add_row("visibility", "Player Visibility (hide-online-players)", "Checking...")
-        self.policy_kv.add_row("banned", "Banned Players (banned-players.json)", "—")
-        self.policy_kv.add_row("notes", "Diagnostics", "—")
-        self.policy_card.body_layout.addWidget(self.policy_kv)
-
-        self.warnings_table = QTableWidget()
-        configure_readonly_table(
-            self.warnings_table,
-            ["Finding", "Severity", "Identities", "Details"],
-        )
-        self.warnings_table.setAccessibleName("Identity and access warnings table")
-        self.warnings_table.setMinimumHeight(140)
-        self.warnings_table.hide()
-        self.policy_card.body_layout.addWidget(self.warnings_table)
-        self.page_layout.addWidget(self.policy_card)
-
-        lists_grid = QGridLayout()
-        lists_grid.setSpacing(16)
-        lists_grid.setColumnStretch(0, 1)
-        lists_grid.setColumnStretch(1, 1)
-
         self.wl_badge = StatusBadge("Checking", "neutral")
-        self.wl_card = Card("WHITELIST (whitelist.json)", accessory=self.wl_badge)
+        self.wl_card = Card("FRIENDS WHITELIST (whitelist.json)", accessory=self.wl_badge)
         self.wl_empty_label = QLabel("No whitelist entries.")
         self.wl_empty_label.setObjectName("muted")
         self.wl_empty_label.setWordWrap(True)
@@ -147,7 +117,8 @@ class PlayersPage(BasePage):
             ["Username", "Stored UUID", "Offline UUIDv3 Check"],
         )
         self.whitelist_table.setAccessibleName("Whitelist entries table")
-        self.whitelist_table.setMinimumHeight(160)
+        self.whitelist_table.setMinimumHeight(80)
+        self.whitelist_table.setMaximumHeight(280)
         self.wl_card.body_layout.addWidget(self.whitelist_table)
 
         wl_actions = QHBoxLayout()
@@ -180,6 +151,33 @@ class PlayersPage(BasePage):
         wl_actions.addWidget(self.add_friend_button)
         wl_actions.addWidget(self.remove_friend_button)
         self.wl_card.body_layout.addLayout(wl_actions)
+        self.page_layout.addWidget(self.wl_card)
+
+        self.policy_badge = StatusBadge("Checking", "neutral")
+        self.policy_card = Card(
+            "ACCESS POLICY & IDENTITY DIAGNOSTICS", accessory=self.policy_badge
+        )
+        self.policy_kv = KeyValueGrid()
+        self.policy_kv.add_row("owner", "Owner-Confirmed Identity", "Checking...")
+        self.policy_kv.add_row("owner_wl", "Owner UUID in Whitelist", "Checking...")
+        self.policy_kv.add_row("owner_ops", "Owner UUID in Operators", "Checking...")
+        self.policy_kv.add_row("auth", "Authentication Mode (online-mode)", "Checking...")
+        self.policy_kv.add_row("whitelist_cfg", "Whitelist Enforcement", "Checking...")
+        self.policy_kv.add_row("visibility", "Player Visibility (hide-online-players)", "Checking...")
+        self.policy_kv.add_row("banned", "Banned Players (banned-players.json)", "—")
+        self.policy_kv.add_row("notes", "Diagnostics", "—")
+        self.policy_card.body_layout.addWidget(self.policy_kv)
+
+        self.warnings_table = QTableWidget()
+        configure_readonly_table(
+            self.warnings_table,
+            ["Finding", "Severity", "Identities", "Details"],
+        )
+        self.warnings_table.setAccessibleName("Identity and access warnings table")
+        self.warnings_table.setMinimumHeight(140)
+        self.warnings_table.hide()
+        self.policy_card.body_layout.addWidget(self.warnings_table)
+        self.page_layout.addWidget(self.policy_card)
 
         self.ops_badge = StatusBadge("Checking", "neutral")
         self.ops_card = Card("OPERATORS (ops.json)", accessory=self.ops_badge)
@@ -195,10 +193,7 @@ class PlayersPage(BasePage):
         self.ops_table.setAccessibleName("Operators table")
         self.ops_table.setMinimumHeight(160)
         self.ops_card.body_layout.addWidget(self.ops_table)
-
-        lists_grid.addWidget(self.wl_card, 0, 0)
-        lists_grid.addWidget(self.ops_card, 0, 1)
-        self.page_layout.addLayout(lists_grid)
+        self.page_layout.addWidget(self.ops_card)
 
         self.cache_badge = StatusBadge("Cached", "neutral")
         self.cache_card = Card(
@@ -219,6 +214,36 @@ class PlayersPage(BasePage):
         self.cache_card.body_layout.addWidget(self.cache_table)
         self.page_layout.addWidget(self.cache_card, 1)
 
+        self.set_advanced_mode(False)
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        self._advanced_mode = bool(enabled)
+        self.policy_card.setVisible(self._advanced_mode)
+        self.ops_card.setVisible(self._advanced_mode)
+        self.cache_card.setVisible(self._advanced_mode)
+        self.ops_tile.setVisible(self._advanced_mode)
+        self.cache_tile.setVisible(self._advanced_mode)
+        if self._advanced_mode:
+            self.notice_banner.set_message(
+                "Safe edits: adding or removing friends in whitelist.json always shows a diff preview, "
+                "requires confirmation, writes a .pre-change backup, and replaces the file atomically. "
+                "ops.json, usercache.json, and offline-utils-auth.json are never modified or read.",
+                "info",
+            )
+            self.auth_banner.label.setWordWrap(True)
+            self.identity_banner.label.setWordWrap(True)
+            self.auth_banner.setVisible(self._has_auth_warning)
+            self.identity_banner.setVisible(self._has_identity_warnings)
+        else:
+            self.notice_banner.set_message(
+                "Safe edits: whitelist changes preview first, save a backup, and write atomically.",
+                "info",
+            )
+            self.auth_banner.label.setWordWrap(False)
+            self.identity_banner.label.setWordWrap(False)
+            self.auth_banner.setVisible(self._has_auth_warning)
+            self.identity_banner.setVisible(self._has_identity_warnings)
+
     def _on_add_friend_clicked(self) -> None:
         name = self.friend_username_edit.text().strip()
         if name:
@@ -237,16 +262,24 @@ class PlayersPage(BasePage):
     def update_server_config(self, config: ServerConfigInfo) -> None:
         self._last_config = config
         if config.exists and config.online_mode is False:
-            self.auth_banner.set_message(OFFLINE_MODE_WARNING, "warning")
+            self._has_auth_warning = True
+            self.auth_banner.set_message(
+                OFFLINE_MODE_WARNING
+                if self._advanced_mode
+                else "Offline mode (online-mode=false): keep whitelist enabled for safety.",
+                "warning",
+            )
             self.auth_banner.show()
             self.policy_kv.set_value(
                 "auth",
                 "Disabled (online-mode=false — unauthenticated usernames)",
             )
         elif config.exists and config.online_mode is True:
+            self._has_auth_warning = False
             self.auth_banner.hide()
             self.policy_kv.set_value("auth", "Enabled (online-mode=true)")
         else:
+            self._has_auth_warning = False
             self.auth_banner.hide()
             self.policy_kv.set_value("auth", "Unavailable")
 
@@ -411,6 +444,7 @@ class PlayersPage(BasePage):
         )
 
         if inv.identity_warnings:
+            self._has_identity_warnings = True
             has_warning = any(
                 w.severity == "warning" for w in inv.identity_warnings
             )
@@ -418,10 +452,12 @@ class PlayersPage(BasePage):
             self.policy_badge.set_state(
                 f"{len(inv.identity_warnings)} Notice(s)", banner_tone
             )
-            self.identity_banner.set_message(
-                " · ".join(w.title for w in inv.identity_warnings),
-                banner_tone,
+            msg = (
+                " · ".join(w.title for w in inv.identity_warnings)
+                if self._advanced_mode
+                else f"{len(inv.identity_warnings)} identity notice(s) — enable Advanced Mode for details."
             )
+            self.identity_banner.set_message(msg, banner_tone)
             self.identity_banner.show()
 
             self.warnings_table.setRowCount(len(inv.identity_warnings))
@@ -438,6 +474,7 @@ class PlayersPage(BasePage):
                 self.warnings_table.setItem(row, 3, QTableWidgetItem(w.detail))
             self.warnings_table.show()
         else:
+            self._has_identity_warnings = False
             self.policy_badge.set_state("Clean", "success")
             self.identity_banner.hide()
             self.warnings_table.setRowCount(0)
@@ -457,6 +494,11 @@ class PlayersPage(BasePage):
             self.wl_empty_label.hide()
             self.whitelist_table.show()
             self.whitelist_table.setRowCount(len(inv.whitelist))
+            row_count = min(len(inv.whitelist), 8)
+            row_h = self.whitelist_table.verticalHeader().defaultSectionSize() or 30
+            hdr_h = self.whitelist_table.horizontalHeader().height() or 32
+            self.whitelist_table.setMaximumHeight(max(100, hdr_h + row_count * row_h + 8))
+            self.whitelist_table.resizeRowsToContents()
             for row, entry in enumerate(inv.whitelist):
                 self.whitelist_table.setItem(row, 0, QTableWidgetItem(entry.name))
                 self.whitelist_table.setItem(row, 1, QTableWidgetItem(entry.uuid))

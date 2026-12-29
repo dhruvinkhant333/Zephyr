@@ -222,3 +222,60 @@ def test_parse_backup_journal_and_compute_health():
     assert low_disk.health_state == "Attention Needed"
     assert "script missing" in low_disk.summary_text.lower()
     assert "low free disk space" in low_disk.summary_text.lower()
+
+
+def test_backup_service_uses_single_root_du_depth_3_for_snapshot_sizes(tmp_path, monkeypatch, qapp):
+    from PySide6.QtCore import QProcess
+    from leoworld_control_center.core.process import CommandResult
+
+    daily1 = tmp_path / "automated" / "daily" / "20261211-154228"
+    daily2 = tmp_path / "automated" / "daily" / "20261212-154228"
+    weekly1 = tmp_path / "automated" / "weekly" / "20261207-040000"
+    for p in (daily1, daily2, weekly1):
+        (p / "server" / "world").mkdir(parents=True)
+        (p / "server" / "world" / "level.dat").write_bytes(b"ok")
+
+    script = tmp_path / "leoworld-backup"
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    service = BackupService(backup_root=tmp_path, script_path=script)
+    captured_cmds = []
+    received = []
+    service.inventory_received.connect(received.append)
+
+    def fake_run(program, args, callback, timeout_ms=15000):
+        captured_cmds.append((program, list(args)))
+        if program == "du":
+            stdout = (
+                f"1000\t{daily1}\n"
+                f"1200\t{daily2}\n"
+                f"900\t{weekly1}\n"
+                f"3100\t{tmp_path}\n"
+            )
+        else:
+            stdout = ""
+        callback(
+            CommandResult(
+                program=program,
+                args=tuple(args),
+                exit_code=0,
+                exit_status=QProcess.ExitStatus.NormalExit,
+                stdout=stdout,
+                stderr="",
+            )
+        )
+        return True
+
+    monkeypatch.setattr(service._runner, "run", fake_run)
+    assert service.refresh_inventory() is True
+
+    du_cmds = [cmd for cmd in captured_cmds if cmd[0] == "du"]
+    assert du_cmds == [("du", ["-d", "3", "-B1", str(tmp_path)])]
+    assert len(received) == 1
+    inv = received[0]
+    assert inv.total_size_bytes == 3100
+    by_name = {e.name: e for e in inv.entries}
+    assert by_name["20261211-154228"].size_bytes == 1000
+    assert by_name["20261212-154228"].size_bytes == 1200
+    assert by_name["20261207-040000"].size_bytes == 900
+    assert "+20.0%" in inv.health.size_trend_text

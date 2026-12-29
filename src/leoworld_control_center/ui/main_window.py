@@ -1,6 +1,7 @@
 from pathlib import Path
+import time
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -24,6 +25,7 @@ from leoworld_control_center.core.config_writer import (
     plan_whitelist_add,
     plan_whitelist_remove,
 )
+from leoworld_control_center.core.crossplay import detect_geyser_crossplay
 from leoworld_control_center.core.host_resources import (
     classify_server_readiness,
     evaluate_host_play_headroom,
@@ -41,6 +43,11 @@ from leoworld_control_center.core.server_config import (
     read_server_config,
 )
 from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
+from leoworld_control_center.core.session_automation import (
+    BackupOnStopCoordinator,
+    EmptyServerTracker,
+    KeepAwakeGuard,
+)
 from leoworld_control_center.core.settings import SettingsManager
 from leoworld_control_center.core.storage import StorageService
 from leoworld_control_center.core.systemd import SystemdClient
@@ -74,12 +81,17 @@ from leoworld_control_center.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
 )
+from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
 from leoworld_control_center.ui.navigation import (
     NAV_ITEMS,
     SIMPLE_NAV_KEYS,
     SidebarNav,
 )
+
+HEAVY_REFRESH_INTERVAL_SEC = 90.0
+IDLE_REFRESH_MIN_SECONDS = 30
+HEAVY_SCAN_PAGES: frozenset[str] = frozenset({"backups", "storage", "restore"})
 from leoworld_control_center.ui.pages import (
     BackupsPage,
     ConsolePage,
@@ -136,11 +148,16 @@ class MainWindow(QMainWindow):
             icon=self._app_icon,
             parent=self,
         )
+        self.keep_awake_guard = KeepAwakeGuard(parent=self)
+        self.empty_tracker = EmptyServerTracker()
+        self.backup_on_stop = BackupOnStopCoordinator()
 
         self._auto_start = auto_start
         self._operation_busy = False
         self._server_active: bool | None = None
         self._console_initialized = False
+        self._window_idle = False
+        self._last_heavy_refresh_mono: float = 0.0
         self._server_config = ServerConfigInfo(
             server_dir="", properties_path=""
         )
@@ -211,6 +228,7 @@ class MainWindow(QMainWindow):
         self.systemd.status_received.connect(self.update_server)
         self.systemd.backup_timer_received.connect(self.update_backup)
         self.systemd.backup_service_received.connect(self.update_backup_service)
+        self.systemd.backup_triggered.connect(self._on_backup_triggered)
         self.systemd.operation_finished.connect(self.operation_finished)
         self.systemd.operation_result.connect(self._on_operation_result)
         self.systemd.operation_state_changed.connect(self.update_operation_state)
@@ -243,6 +261,7 @@ class MainWindow(QMainWindow):
         self.logs.lines_received.connect(self._on_log_lines_received)
         self.logs.follow_state_changed.connect(self._on_follow_state_changed)
         self.logs.error_occurred.connect(self._on_background_notice)
+        self.keep_awake_guard.status_changed.connect(self._on_keep_awake_status)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -295,6 +314,9 @@ class MainWindow(QMainWindow):
         )
         self.overview_page.join_address_copied.connect(
             lambda addr: self.statusBar().showMessage(f"Copied join address: {addr}")
+        )
+        self.overview_page.backup_on_stop_toggled.connect(
+            self._on_backup_on_stop_toggled
         )
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
@@ -384,6 +406,122 @@ class MainWindow(QMainWindow):
             self._reload_console()
             if self._settings.log_auto_follow:
                 self.logs.start_follow(initial_lines=0)
+        elif key in HEAVY_SCAN_PAGES and getattr(self, "_auto_start", False):
+            self._refresh_heavy_scans()
+
+    def _on_keep_awake_status(self, status: KeepAwakeStatus) -> None:
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_keep_awake(status)
+
+    def _on_backup_triggered(self, success: bool, message: str) -> None:
+        if success:
+            self.statusBar().showMessage(message)
+            self.overview_page.set_operation_feedback(message, "success")
+        else:
+            self.overview_page.set_operation_feedback(message, "danger")
+
+    def _on_backup_on_stop_toggled(self, enabled: bool) -> None:
+        if enabled == self._settings.backup_on_stop_enabled:
+            return
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            "backup_on_stop_enabled": bool(enabled),
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+
+    def _sync_keep_awake(self) -> None:
+        if not hasattr(self, "keep_awake_guard"):
+            return
+        state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else ""
+        )
+        session_active = state in {"active", "activating", "reloading"}
+        status = self.keep_awake_guard.sync_state(
+            enabled=self._settings.keep_awake_during_session,
+            session_active=session_active,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_keep_awake(status)
+
+    def _maybe_trigger_backup_on_stop(self) -> None:
+        if not hasattr(self, "backup_on_stop"):
+            return
+        active_state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else "unknown"
+        )
+        port_listening = (
+            self._network_status.server_listening
+            if self._network_status is not None
+            else None
+        )
+        if self.backup_on_stop.should_trigger(
+            enabled=self._settings.backup_on_stop_enabled,
+            server_active_state=active_state,
+            port_listening=port_listening,
+        ):
+            if hasattr(self.systemd, "trigger_backup"):
+                self.systemd.trigger_backup()
+
+    def _evaluate_empty_server(self) -> None:
+        if not hasattr(self, "empty_tracker"):
+            return
+        countdown = self.empty_tracker.update(
+            server_active=self._server_active is True,
+            slp_available=(
+                self._last_health.slp_available
+                if self._last_health is not None
+                else None
+            ),
+            players_online=(
+                self._last_health.players_online
+                if self._last_health is not None
+                else None
+            ),
+            threshold_minutes=self._settings.auto_stop_empty_minutes,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_empty_countdown(countdown)
+        if countdown.expired and not self._operation_busy:
+            if hasattr(self, "notification_service"):
+                self.notification_service.mark_intentional_server_action("stop")
+                self.notification_service.set_intentional_operation_pending(True)
+            if self._settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+                self.backup_on_stop.arm()
+            if not self.systemd.control_server("stop"):
+                if hasattr(self, "notification_service"):
+                    self.notification_service.set_intentional_operation_pending(False)
+                if hasattr(self, "backup_on_stop"):
+                    self.backup_on_stop.cancel()
+
+    def _desired_refresh_interval_ms(self) -> int:
+        base = self._settings.refresh_interval_seconds
+        if self._window_idle:
+            return max(IDLE_REFRESH_MIN_SECONDS, base) * 1000
+        return base * 1000
+
+    def _set_idle_mode(self, idle: bool) -> None:
+        new_idle = bool(idle)
+        if new_idle == self._window_idle:
+            return
+        self._window_idle = new_idle
+        if hasattr(self, "refresh_timer"):
+            self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
+        if not new_idle and getattr(self, "_auto_start", False):
+            self.refresh()
+
+    def changeEvent(self, event) -> None:
+        if event is not None and event.type() in (
+            QEvent.Type.WindowStateChange,
+            QEvent.Type.ActivationChange,
+        ):
+            if self.isVisible():
+                self._set_idle_mode(self.isMinimized() or not self.isActiveWindow())
+        super().changeEvent(event)
 
     def activate_from_external(self) -> None:
         """Raise and focus the existing window when launched again."""
@@ -400,9 +538,21 @@ class MainWindow(QMainWindow):
             self.systemd.refresh_backup_service()
         if getattr(self, "_auto_start", False):
             self._refresh_host_memory()
+            if not self._window_idle and (
+                time.monotonic() - self._last_heavy_refresh_mono
+                >= HEAVY_REFRESH_INTERVAL_SEC
+            ):
+                self._refresh_heavy_scans()
 
         if not self._operation_busy:
             self.statusBar().showMessage("Refreshing system information...")
+
+    def _refresh_heavy_scans(self) -> None:
+        self._last_heavy_refresh_mono = time.monotonic()
+        if hasattr(self, "backup_service"):
+            self.backup_service.refresh_inventory()
+        if hasattr(self, "storage_service"):
+            self.storage_service.refresh()
 
     def _refresh_host_memory(self) -> None:
         self.update_host_memory(read_host_memory())
@@ -432,7 +582,16 @@ class MainWindow(QMainWindow):
         self.overview_page.update_readiness(readiness)
 
     def refresh_server_config(self) -> None:
-        self.update_server_config(read_server_config(self._server_dir))
+        cfg = read_server_config(self._server_dir)
+        self.update_server_config(cfg)
+        if hasattr(self, "overview_page"):
+            try:
+                j_port = int(cfg.server_port or 25565)
+            except ValueError:
+                j_port = 25565
+            self.overview_page.update_crossplay(
+                detect_geyser_crossplay(self._server_dir, java_port=j_port)
+            )
 
     def _refresh_server_and_config(self) -> None:
         self.refresh()
@@ -442,8 +601,7 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.refresh_server_config()
         self._refresh_players()
-        self.backup_service.refresh_inventory()
-        self.storage_service.refresh()
+        self._refresh_heavy_scans()
         self.network_service.refresh()
 
     def _refresh_players(self) -> None:
@@ -513,6 +671,25 @@ class MainWindow(QMainWindow):
 
         self._server_active = status.is_active
         self._update_control_buttons()
+        self._sync_keep_awake()
+        if status.is_active and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        else:
+            armed_before = (
+                hasattr(self, "backup_on_stop")
+                and self.backup_on_stop.is_armed
+                and self._settings.backup_on_stop_enabled
+            )
+            self._maybe_trigger_backup_on_stop()
+            # If still armed after entering inactive, immediately refresh network
+            # (bypassing idle throttle) so port 25565 free is verified promptly.
+            if (
+                armed_before
+                and status.active_state == "inactive"
+                and self.backup_on_stop.is_armed
+                and hasattr(self, "network_service")
+            ):
+                self.network_service.refresh()
 
         try:
             port = int(self._server_config.server_port or 25565)
@@ -538,6 +715,7 @@ class MainWindow(QMainWindow):
         self.overview_page.update_server_health(health)
         self.server_page.update_server_health(health)
         self._refresh_readiness()
+        self._evaluate_empty_server()
         if (
             hasattr(self, "performance_service")
             and self._last_server_status is not None
@@ -673,6 +851,7 @@ class MainWindow(QMainWindow):
         self.network_page.update_network(network, assessment)
         self.restore_page.update_preflight_context(network_status=network)
         self._refresh_readiness()
+        self._maybe_trigger_backup_on_stop()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
 
@@ -860,9 +1039,15 @@ class MainWindow(QMainWindow):
             self.notification_service.mark_intentional_server_action(action)
             if action in {"stop", "restart"}:
                 self.notification_service.set_intentional_operation_pending(True)
+        if action == "stop" and self._settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.arm()
+        elif action in {"start", "restart"} and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
         if not self.systemd.control_server(action):
             if hasattr(self, "notification_service"):
                 self.notification_service.set_intentional_operation_pending(False)
+            if action == "stop" and hasattr(self, "backup_on_stop"):
+                self.backup_on_stop.cancel()
 
     def _update_control_buttons(self) -> None:
         enabled = not self._operation_busy
@@ -903,6 +1088,14 @@ class MainWindow(QMainWindow):
     def operation_finished(self, action: str, success: bool, message: str) -> None:
         if success:
             self.statusBar().showMessage(message)
+            if (
+                action == "stop"
+                and self._settings.backup_on_stop_enabled
+                and hasattr(self, "backup_on_stop")
+                and self.backup_on_stop.is_armed
+                and hasattr(self, "network_service")
+            ):
+                self.network_service.refresh()
         else:
             self.show_error(message or f"Server {action} failed.")
 
@@ -919,6 +1112,15 @@ class MainWindow(QMainWindow):
             )
 
     def _reset_settings(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Confirm Reset to Defaults",
+            "Reset all local application preferences to their default values?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         defaults = self.settings_manager.reset()
         self.settings_page.load_settings(defaults)
         self._apply_settings(defaults)
@@ -933,12 +1135,21 @@ class MainWindow(QMainWindow):
         if hasattr(self, "sidebar"):
             is_advanced = settings.ui_mode == "advanced"
             self.sidebar.set_advanced_mode(is_advanced)
+            if hasattr(self, "overview_page"):
+                self.overview_page.set_advanced_mode(is_advanced)
+            if hasattr(self, "players_page"):
+                self.players_page.set_advanced_mode(is_advanced)
+            if hasattr(self, "settings_page"):
+                self.settings_page.set_advanced_mode(is_advanced)
             if not is_advanced and self._current_page_key not in SIMPLE_NAV_KEYS:
                 self.navigate_to("overview")
         if hasattr(self, "overview_page"):
             self.overview_page.set_hardware_profile(
                 settings.hardware_profile,
                 settings.host_ram_warn_gib,
+            )
+            self.overview_page.set_backup_on_stop_checked(
+                settings.backup_on_stop_enabled
             )
             if self._last_host_memory is not None:
                 headroom = evaluate_host_play_headroom(
@@ -948,10 +1159,12 @@ class MainWindow(QMainWindow):
                 self.overview_page.update_host_memory(
                     self._last_host_memory, headroom
                 )
+        if not settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        self._sync_keep_awake()
+        self._evaluate_empty_server()
         if hasattr(self, "refresh_timer"):
-            self.refresh_timer.setInterval(
-                settings.refresh_interval_seconds * 1000
-            )
+            self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
         if hasattr(self, "console_page"):
             self.console_page.apply_preferences(
                 settings.log_history_lines,
@@ -1054,6 +1267,8 @@ class MainWindow(QMainWindow):
             self.storage_service.cleanup()
         if hasattr(self, "network_service"):
             self.network_service.cleanup()
+        if hasattr(self, "keep_awake_guard"):
+            self.keep_awake_guard.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()

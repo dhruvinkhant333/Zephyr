@@ -349,12 +349,6 @@ class BackupService(QObject):
             self.inventory_received.emit(inventory)
             return True
 
-        targets = [str(self._backup_root)]
-        for sub in ("daily", "weekly"):
-            sub_dir = self._backup_root / "automated" / sub
-            if sub_dir.is_dir():
-                targets.append(str(sub_dir))
-
         self._in_flight = True
         pending: dict[str, CommandResult | None] = {"du": None, "journal": None}
         remaining = 2
@@ -413,7 +407,7 @@ class BackupService(QObject):
             pending["journal"] = result
             maybe_finish()
 
-        self._runner.run("du", ["-d", "1", "-B1", *targets], on_du)
+        self._runner.run("du", ["-d", "3", "-B1", str(self._backup_root)], on_du)
         self._runner.run(
             "journalctl",
             [

@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
     QTableWidget,
@@ -39,6 +40,21 @@ def verification_label_and_tone(
         BackupVerificationState.UNREADABLE: ("Unreadable", "danger"),
         BackupVerificationState.UNKNOWN: ("Unknown", "neutral"),
     }.get(state, ("Unknown", "neutral"))
+
+
+def compact_verification_note(ver: BackupVerificationResult) -> str:
+    """Return a concise table-friendly summary while full detail stays in the tooltip."""
+    if ver.state == BackupVerificationState.VERIFIED_STRUCTURE:
+        if "dimensions/" in ver.summary or "dimensions/" in ver.region_status:
+            return "Verified (26.x layout)"
+        if ver.layout_type == "world_only":
+            return "Verified (world-only)"
+        return "Verified (classic)"
+    if ver.state == BackupVerificationState.INCOMPLETE:
+        return "Incomplete — see details"
+    if ver.state == BackupVerificationState.UNREADABLE:
+        return "Unreadable — see details"
+    return "Pending verification"
 
 
 class BackupsPage(BasePage):
@@ -157,6 +173,14 @@ class BackupsPage(BasePage):
         self.table.setAccessibleDescription(
             "Read-only list of discovered backup snapshots; select a row to view structural checks."
         )
+        inv_hdr = self.table.horizontalHeader()
+        inv_hdr.setMinimumSectionSize(84)
+        inv_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.setMinimumHeight(210)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.inventory_card.body_layout.addWidget(self.table)
@@ -303,12 +327,16 @@ class BackupsPage(BasePage):
             ver = self._verifications.get(entry.path)
             if ver is not None:
                 v_label, _tone = verification_label_and_tone(ver.state)
-                notes = ver.summary
+                notes = compact_verification_note(ver)
+                tooltip = ver.summary
             else:
                 v_label = "level.dat present" if entry.has_world_level else "Not verified"
-                notes = "Click Verify Snapshots to inspect full structure"
+                notes = "Pending verification"
+                tooltip = "Click Verify Snapshots to inspect full structure"
             self.table.setItem(row, 4, QTableWidgetItem(v_label))
-            self.table.setItem(row, 5, QTableWidgetItem(notes))
+            notes_item = QTableWidgetItem(notes)
+            notes_item.setToolTip(tooltip)
+            self.table.setItem(row, 5, notes_item)
 
         if self._entries:
             target_row = current_row if 0 <= current_row < len(self._entries) else 0

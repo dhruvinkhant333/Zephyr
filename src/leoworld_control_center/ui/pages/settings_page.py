@@ -27,6 +27,7 @@ from leoworld_control_center.models.config_edits import (
 )
 from leoworld_control_center.models.settings import (
     HARDWARE_PROFILE_LABELS,
+    VALID_AUTO_STOP_EMPTY_MINUTES,
     VALID_CPU_CRIT_THRESHOLDS,
     VALID_CPU_WARN_THRESHOLDS,
     VALID_HARDWARE_PROFILES,
@@ -111,6 +112,46 @@ class SettingsPage(BasePage):
         host_card.body_layout.addLayout(host_form)
         self.page_layout.addWidget(host_card)
 
+        self.session_auto_card = Card("SESSION AUTOMATION")
+        auto_form = QFormLayout()
+        auto_form.setContentsMargins(0, 0, 0, 0)
+        auto_form.setSpacing(10)
+        auto_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.keep_awake_check = QCheckBox(
+            "Keep host awake while server session is active (systemd-inhibit)"
+        )
+        self.keep_awake_check.setAccessibleName("Keep host awake during session")
+        self.keep_awake_check.setAccessibleDescription(
+            "Hold a systemd sleep inhibit lock while the Minecraft server is active or starting."
+        )
+        self.keep_awake_check.toggled.connect(self._emit_settings)
+
+        self.auto_stop_empty_combo = QComboBox()
+        self.auto_stop_empty_combo.setAccessibleName("Auto-stop when empty")
+        self.auto_stop_empty_combo.setAccessibleDescription(
+            "Gracefully stop the server after SLP verifies zero players online for this duration."
+        )
+        for mins in VALID_AUTO_STOP_EMPTY_MINUTES:
+            label = "Disabled" if mins == 0 else f"After {mins} minutes empty"
+            self.auto_stop_empty_combo.addItem(label, mins)
+        self.auto_stop_empty_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.backup_on_stop_check = QCheckBox(
+            "Trigger leoworld-backup.service automatically after server stops"
+        )
+        self.backup_on_stop_check.setAccessibleName("Backup on stop")
+        self.backup_on_stop_check.setAccessibleDescription(
+            "Run the existing leoworld-backup.service unit once after the server stops and port 25565 is free."
+        )
+        self.backup_on_stop_check.toggled.connect(self._emit_settings)
+
+        auto_form.addRow("Sleep Protection", self.keep_awake_check)
+        auto_form.addRow("Auto-Stop on Empty", self.auto_stop_empty_combo)
+        auto_form.addRow("Backup on Stop", self.backup_on_stop_check)
+        self.session_auto_card.body_layout.addLayout(auto_form)
+        self.page_layout.addWidget(self.session_auto_card)
+
         tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
         tuning_note = QLabel(
             "Changes show a diff preview, require confirmation, create a .pre-change backup, "
@@ -194,7 +235,7 @@ class SettingsPage(BasePage):
             self.laptop_preset_requested.emit
         )
 
-        self.apply_tuning_button = QPushButton("Preview & Apply Tuning")
+        self.apply_tuning_button = QPushButton("Preview && Apply Tuning")
         self.apply_tuning_button.setProperty("variant", "primary")
         self.apply_tuning_button.setAccessibleName("Preview and apply server tuning")
         self.apply_tuning_button.setAccessibleDescription(
@@ -215,8 +256,9 @@ class SettingsPage(BasePage):
         tuning_card.body_layout.addWidget(self.tuning_status_label)
         self.page_layout.addWidget(tuning_card)
 
-        pref_card = Card("APPLICATION PREFERENCES")
-        form = QFormLayout()
+        self.pref_card = Card("APPLICATION PREFERENCES")
+        self.pref_form = QFormLayout()
+        form = self.pref_form
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(12)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -280,21 +322,21 @@ class SettingsPage(BasePage):
         form.addRow("Live Console Behavior", self.auto_follow_check)
         form.addRow("", self.wrap_lines_check)
         form.addRow("Owner Minecraft Username", self.owner_username_edit)
-        pref_card.body_layout.addLayout(form)
+        self.pref_card.body_layout.addLayout(form)
 
         actions = QHBoxLayout()
+        actions.addStretch()
         self.reset_button = QPushButton("Reset to Defaults")
         self.reset_button.setAccessibleName("Reset preferences to defaults")
         self.reset_button.setAccessibleDescription(
-            "Restore all local application preferences to their default values."
+            "Prompt for confirmation and restore all local application preferences to their default values."
         )
         self.reset_button.clicked.connect(self.reset_requested.emit)
         actions.addWidget(self.reset_button)
-        actions.addStretch()
-        pref_card.body_layout.addLayout(actions)
-        self.page_layout.addWidget(pref_card)
+        self.pref_card.body_layout.addLayout(actions)
+        self.page_layout.addWidget(self.pref_card)
 
-        perf_card = Card("PERFORMANCE MONITORING & OVERLOAD ALERTS")
+        self.perf_card = Card("PERFORMANCE MONITORING & OVERLOAD ALERTS")
         perf_form = QFormLayout()
         perf_form.setContentsMargins(0, 0, 0, 0)
         perf_form.setSpacing(12)
@@ -360,11 +402,12 @@ class SettingsPage(BasePage):
         perf_form.addRow("Memory Warning Threshold", self.mem_warn_combo)
         perf_form.addRow("Memory Critical Threshold", self.mem_crit_combo)
         perf_form.addRow("Sustained Overload Window", self.sustained_combo)
-        perf_card.body_layout.addLayout(perf_form)
-        self.page_layout.addWidget(perf_card)
+        self.perf_card.body_layout.addLayout(perf_form)
+        self.page_layout.addWidget(self.perf_card)
 
-        notif_card = Card("DESKTOP NOTIFICATIONS & SYSTEM TRAY")
-        notif_form = QFormLayout()
+        self.notif_card = Card("DESKTOP NOTIFICATIONS & SYSTEM TRAY")
+        self.notif_form = QFormLayout()
+        notif_form = self.notif_form
         notif_form.setContentsMargins(0, 0, 0, 0)
         notif_form.setSpacing(10)
         notif_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -450,10 +493,10 @@ class SettingsPage(BasePage):
         notif_form.addRow("", self.notify_low_disk_check)
         notif_form.addRow("", self.notify_exposure_check)
         notif_form.addRow("", self.notify_overload_check)
-        notif_card.body_layout.addLayout(notif_form)
-        self.page_layout.addWidget(notif_card)
+        self.notif_card.body_layout.addLayout(notif_form)
+        self.page_layout.addWidget(self.notif_card)
 
-        diag_card = Card("APPLICATION & DIAGNOSTICS")
+        self.diag_card = Card("APPLICATION & DIAGNOSTICS")
         self.diag_kv = KeyValueGrid()
         self.diag_kv.add_row("app", "Application", f"LeoWorld Control Center v{__version__}")
         self.diag_kv.add_row("config", "Settings Storage", config_path or "—")
@@ -478,9 +521,45 @@ class SettingsPage(BasePage):
             "Authentication Policy",
             "Never reads, stores, or logs server authentication secrets.",
         )
-        diag_card.body_layout.addWidget(self.diag_kv)
-        self.page_layout.addWidget(diag_card)
+        self.diag_card.body_layout.addWidget(self.diag_kv)
+        self.page_layout.addWidget(self.diag_card)
         self.page_layout.addStretch()
+
+        self.set_advanced_mode(False)
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        adv = bool(enabled)
+        self.perf_card.setVisible(adv)
+        self.diag_card.setVisible(adv)
+        for field in (self.log_limit_combo, self.auto_follow_check, self.wrap_lines_check):
+            self.pref_form.setRowVisible(field, adv)
+        self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
+        if adv:
+            self.notifications_enabled_check.setText(
+                "Enable deduplicated KDE desktop notifications for critical alerts"
+            )
+            self.notify_server_crash_check.setText(
+                "Unexpected server stop or failed systemd state"
+            )
+            self.notify_exposure_check.setText(
+                "Tailscale Funnel or non-loopback LAN exposure alerts"
+            )
+            self.notify_overload_check.setText(
+                "Sustained CPU / memory overload incidents"
+            )
+        else:
+            self.notifications_enabled_check.setText(
+                "Enable desktop notifications for important alerts"
+            )
+            self.notify_server_crash_check.setText(
+                "Unexpected server stop or crash"
+            )
+            self.notify_exposure_check.setText(
+                "Public / LAN exposure safety warnings"
+            )
+            self.notify_overload_check.setText(
+                "High CPU or memory warnings"
+            )
 
     def load_settings(self, settings: AppSettings) -> None:
         self._updating_widgets = True
@@ -505,6 +584,7 @@ class SettingsPage(BasePage):
                 (self.ui_mode_combo, settings.ui_mode),
                 (self.hardware_profile_combo, settings.hardware_profile),
                 (self.host_ram_warn_combo, settings.host_ram_warn_gib),
+                (self.auto_stop_empty_combo, settings.auto_stop_empty_minutes),
                 (self.perf_limit_combo, settings.perf_history_max_samples),
                 (self.cpu_warn_combo, settings.perf_cpu_warn_percent),
                 (self.cpu_crit_combo, settings.perf_cpu_crit_percent),
@@ -517,6 +597,8 @@ class SettingsPage(BasePage):
                 if c_idx >= 0:
                     combo.setCurrentIndex(c_idx)
 
+            self.keep_awake_check.setChecked(settings.keep_awake_during_session)
+            self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
             self.notifications_enabled_check.setChecked(settings.notifications_enabled)
             self.tray_icon_enabled_check.setChecked(settings.tray_icon_enabled)
             self.notify_server_crash_check.setChecked(settings.notify_server_crash)
@@ -585,6 +667,11 @@ class SettingsPage(BasePage):
                 self.hardware_profile_combo.currentData() or "laptop_host_play"
             ),
             "host_ram_warn_gib": int(self.host_ram_warn_combo.currentData() or 4),
+            "keep_awake_during_session": self.keep_awake_check.isChecked(),
+            "auto_stop_empty_minutes": int(
+                self.auto_stop_empty_combo.currentData() or 0
+            ),
+            "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),
             "log_auto_follow": self.auto_follow_check.isChecked(),

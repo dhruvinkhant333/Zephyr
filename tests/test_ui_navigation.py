@@ -354,11 +354,127 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
         window.settings_page.tuning_enforce_wl_check,
         window.settings_page.apply_laptop_preset_button,
         window.settings_page.apply_tuning_button,
+        window.overview_page.invite_friends_button,
+        window.overview_page.backup_on_stop_check,
+        window.overview_page.keep_awake_badge,
+        window.overview_page.auto_stop_badge,
+        window.settings_page.keep_awake_check,
+        window.settings_page.auto_stop_empty_combo,
+        window.settings_page.backup_on_stop_check,
     ]
     for w in widgets:
         assert w.accessibleName().strip(), f"Missing accessibleName on {w!r}"
         assert w.accessibleDescription().strip(), f"Missing accessibleDescription on {w!r}"
 
+    window.close()
+
+
+def test_simple_vs_advanced_visibility_mnemonic_and_invite_dialog(tmp_path):
+    _app = QApplication.instance() or QApplication([])
+    server_dir = tmp_path / "server"
+    (server_dir / "mods").mkdir(parents=True)
+    (server_dir / "mods" / "Geyser-Fabric-26.4.jar").write_bytes(b"")
+    (server_dir / "server.properties").write_text(
+        "server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nwhite-list=false\n",
+        encoding="utf-8",
+    )
+
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+        server_dir=server_dir,
+    )
+    window.refresh_server_config()
+
+    # Mnemonic escaping displays literal '&'
+    assert window.settings_page.apply_tuning_button.text() == "Preview && Apply Tuning"
+
+    # Simple Mode hides deep diagnostic cards/rows
+    assert window.overview_page.app_card.isHidden() is True
+    assert window.overview_page.server_kv._values["unit"].isHidden() is True
+    assert window.overview_page.server_kv._values["pid"].isHidden() is True
+    assert window.overview_page.storage_kv._values["filesystem"].isHidden() is True
+    assert window.overview_page.network_kv._values["listener"].isHidden() is True
+    assert window.players_page.policy_card.isHidden() is True
+    assert window.players_page.ops_card.isHidden() is True
+    assert window.players_page.cache_card.isHidden() is True
+    assert window.settings_page.perf_card.isHidden() is True
+    assert window.settings_page.diag_card.isHidden() is True
+
+    # Advanced Mode reveals all of them unchanged
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    assert window.overview_page.app_card.isHidden() is False
+    assert window.overview_page.server_kv._values["unit"].isHidden() is False
+    assert window.overview_page.storage_kv._values["filesystem"].isHidden() is False
+    assert window.overview_page.network_kv._values["listener"].isHidden() is False
+    assert window.players_page.policy_card.isHidden() is False
+    assert window.players_page.ops_card.isHidden() is False
+    assert window.players_page.cache_card.isHidden() is False
+    assert window.settings_page.perf_card.isHidden() is False
+    assert window.settings_page.diag_card.isHidden() is False
+
+    # Crossplay badge visible + Invite Friends dialog shows danger banner & GeyserMC card
+    assert window.overview_page.crossplay_badge.isHidden() is False
+    dlg = window.overview_page.build_invite_dialog()
+    assert dlg.safety_warning_banner.isHidden() is False
+    assert dlg.crossplay_card.isHidden() is False
+    assert dlg.mode_badge.text() == "Local-Only"
+    dlg.close()
+
+    window.close()
+
+
+def test_tiered_and_idle_throttled_polling(tmp_path, monkeypatch):
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    window._auto_start = True
+
+    heavy_calls = []
+    fast_calls = []
+    clock = [100.0]
+    monkeypatch.setattr("leoworld_control_center.ui.main_window.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(window.systemd, "refresh_server", lambda: fast_calls.append("server"))
+    monkeypatch.setattr(window.systemd, "refresh_backup_timer", lambda: fast_calls.append("timer"))
+    monkeypatch.setattr(window.systemd, "refresh_backup_service", lambda: fast_calls.append("bsvc"))
+    monkeypatch.setattr(window, "_refresh_host_memory", lambda: fast_calls.append("ram"))
+    monkeypatch.setattr(window.backup_service, "refresh_inventory", lambda: heavy_calls.append("backup"))
+    monkeypatch.setattr(window.storage_service, "refresh", lambda: heavy_calls.append("storage"))
+
+    # First refresh runs heavy scans (0 -> 100s >= 90s)
+    window.refresh()
+    assert heavy_calls == ["backup", "storage"]
+    heavy_calls.clear()
+
+    # 5s later: fast telemetry runs, heavy scans skipped
+    clock[0] += 5.0
+    window.refresh()
+    assert heavy_calls == []
+    assert "server" in fast_calls
+
+    # 90s later: heavy scans run again
+    clock[0] += 90.0
+    window.refresh()
+    assert heavy_calls == ["backup", "storage"]
+    heavy_calls.clear()
+
+    # Switching to idle throttles interval >= 30s and skips heavy scans
+    window._set_idle_mode(True)
+    assert window.refresh_timer.interval() >= 30_000
+    clock[0] += 120.0
+    window.refresh()
+    assert heavy_calls == []
+
+    # Resuming active restores configured interval and triggers immediate refresh
+    fast_calls.clear()
+    window._set_idle_mode(False)
+    assert window.refresh_timer.interval() == window._settings.refresh_interval_seconds * 1000
+    assert "server" in fast_calls
+    assert heavy_calls == ["backup", "storage"]
+
+    window._auto_start = False
     window.close()
 
 
@@ -513,5 +629,113 @@ def test_ui_whitelist_and_tuning_confirm_and_cancel_flows(tmp_path, monkeypatch)
     # Remove FriendOne through PlayersPage handler
     window._on_whitelist_remove("FriendOne")
     assert json.loads(wl.read_text(encoding="utf-8")) == []
+
+    window.close()
+
+
+def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QHeaderView
+    from leoworld_control_center.models.backup_status import (
+        BackupVerificationResult,
+        BackupVerificationState,
+    )
+    from leoworld_control_center.ui.pages.backups_page import compact_verification_note
+
+    _app = QApplication.instance() or QApplication([])
+    settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
+    window = MainWindow(settings_manager=settings_mgr, auto_start=False)
+    monkeypatch.setattr(window.server_diagnostics, "refresh", lambda **kwargs: True)
+
+    # 1. Backups table column modes + concise notes + full summary tooltip
+    hdr = window.backups_page.table.horizontalHeader()
+    assert hdr.sectionResizeMode(0) == QHeaderView.ResizeMode.ResizeToContents
+    assert hdr.sectionResizeMode(5) == QHeaderView.ResizeMode.Stretch
+
+    ver_26x = BackupVerificationResult(
+        backup_path="/tmp/b1",
+        backup_name="20261229-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="full_server_nested",
+        summary="Verified structure (level.dat, dimensions/minecraft/overworld/region/*.mca, server.properties, and metadata present; not a live boot/restorability guarantee).",
+    )
+    ver_classic = BackupVerificationResult(
+        backup_path="/tmp/b2",
+        backup_name="20261228-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="full_server_nested",
+        summary="Verified structure (level.dat, region/*.mca, server.properties, and metadata present).",
+    )
+    ver_world = BackupVerificationResult(
+        backup_path="/tmp/b3",
+        backup_name="20261227-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="world_only",
+        summary="Verified world-only structure.",
+    )
+    assert compact_verification_note(ver_26x) == "Verified (26.x layout)"
+    assert compact_verification_note(ver_classic) == "Verified (classic)"
+    assert compact_verification_note(ver_world) == "Verified (world-only)"
+
+    entry1 = BackupEntry(
+        name="20261229-040000",
+        category="Daily",
+        path="/tmp/b1",
+        timestamp_display="2026-12-29 04:00:00",
+        sort_timestamp=10.0,
+        size_bytes=1024,
+        has_world_level=True,
+    )
+    window.backups_page.update_inventory(
+        BackupInventory(
+            backup_root=str(tmp_path),
+            script_path=str(tmp_path / "backup"),
+            script_exists=True,
+            root_exists=True,
+            entries=(entry1,),
+        )
+    )
+    window.backups_page.update_verifications({entry1.path: ver_26x})
+    notes_item = window.backups_page.table.item(0, 5)
+    assert notes_item.text() == "Verified (26.x layout)"
+    assert notes_item.toolTip() == ver_26x.summary
+
+    # 2. Overview row label switches between "Last Started" (stopped) and "Started" (active)
+    window.update_server({"ActiveState": "inactive", "SubState": "dead"})
+    assert window.overview_page.server_kv._key_labels["started"].text() == "Last Started"
+    window.update_server({"ActiveState": "active", "SubState": "running", "MainPID": "555"})
+    assert window.overview_page.server_kv._key_labels["started"].text() == "Started"
+
+    # 3. Immediate network_service.refresh() after stop when backup_on_stop_enabled=True (even while idle)
+    net_refreshes = []
+    monkeypatch.setattr(window.network_service, "refresh", lambda: net_refreshes.append(True))
+    window.overview_page.backup_on_stop_check.setChecked(True)
+    window._set_idle_mode(True)
+    window.backup_on_stop.arm()
+    window.update_server({"ActiveState": "inactive", "SubState": "dead"})
+    assert len(net_refreshes) == 1
+    net_refreshes.clear()
+    window.operation_finished("stop", True, "Server state verified: inactive.")
+    assert len(net_refreshes) == 1
+
+    # 4. InviteFriendsDialog Local-Only note
+    dlg = window.overview_page.build_invite_dialog()
+    assert dlg.local_only_note.isHidden() is False
+    assert "this laptop only" in dlg.local_only_note.text().lower()
+    dlg.close()
+
+    # 5. Reset to Defaults confirms and respects Cancel; Simple/Advanced notification wording
+    window.settings_page.theme_combo.setCurrentIndex(
+        window.settings_page.theme_combo.findData("slate")
+    )
+    assert window._settings.theme == "slate"
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Cancel
+    )
+    window.settings_page.reset_button.click()
+    assert window._settings.theme == "slate"
+
+    assert "crash" in window.settings_page.notify_server_crash_check.text().lower()
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    assert "systemd" in window.settings_page.notify_server_crash_check.text().lower()
 
     window.close()
