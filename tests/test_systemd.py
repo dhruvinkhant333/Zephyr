@@ -24,19 +24,44 @@ def test_parse_value_with_equals():
     assert result["Description"] == "Server = LeoWorld"
 
 
-def test_command_succeeded_requires_normal_exit():
+def test_command_result_succeeded_requires_normal_exit_and_no_timeout():
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.systemd import command_succeeded
+    from leoworld_control_center.core.process import CommandResult
 
-    assert command_succeeded(
-        0, QProcess.ExitStatus.NormalExit
+    ok = CommandResult(
+        program="systemctl",
+        args=("--user", "show"),
+        exit_code=0,
+        exit_status=QProcess.ExitStatus.NormalExit,
+        stdout="",
+        stderr="",
     )
-    assert not command_succeeded(
-        1, QProcess.ExitStatus.NormalExit
-    )
-    assert not command_succeeded(
-        0, QProcess.ExitStatus.CrashExit
-    )
+    assert ok.succeeded is True
+    assert CommandResult(
+        program="systemctl",
+        args=(),
+        exit_code=1,
+        exit_status=QProcess.ExitStatus.NormalExit,
+        stdout="",
+        stderr="",
+    ).succeeded is False
+    assert CommandResult(
+        program="systemctl",
+        args=(),
+        exit_code=0,
+        exit_status=QProcess.ExitStatus.CrashExit,
+        stdout="",
+        stderr="",
+    ).succeeded is False
+    assert CommandResult(
+        program="systemctl",
+        args=(),
+        exit_code=0,
+        exit_status=QProcess.ExitStatus.NormalExit,
+        stdout="",
+        stderr="",
+        timed_out=True,
+    ).succeeded is False
 
 
 def test_failed_to_start_cleans_up_process(tmp_path, monkeypatch):
@@ -52,19 +77,20 @@ def test_failed_to_start_cleans_up_process(tmp_path, monkeypatch):
     result = []
     loop = QEventLoop()
 
-    def completed(code, status, stdout, stderr):
-        result.append((code, status, stdout, stderr))
+    def completed(res):
+        result.append(res)
         loop.quit()
 
-    client._run(["--version"], completed)
+    client._runner.run("systemctl", ["--version"], completed)
 
     QTimer.singleShot(3000, loop.quit)
     loop.exec()
 
     assert result, "QProcess did not report its startup failure."
-    assert result[0][0] == -1
-    assert result[0][3], "Expected a useful startup error message."
-    assert client._processes == []
+    assert result[0].exit_code == -1
+    assert result[0].stderr, "Expected a useful startup error message."
+    assert client._runner._processes == []
+    assert client.has_running_processes is False
 
     client.deleteLater()
     app.processEvents()
@@ -112,10 +138,11 @@ def test_control_server_uses_expected_command(
     client = SystemdClient()
     captured = []
 
-    def fake_run(args, callback, timeout_ms=15000):
-        captured.append((args, callback, timeout_ms))
+    def fake_run(program, args, callback, timeout_ms=15000):
+        captured.append((program, args, callback, timeout_ms))
+        return True
 
-    monkeypatch.setattr(client, "_run", fake_run)
+    monkeypatch.setattr(client._runner, "run", fake_run)
 
     assert client.control_server(action) is True
 
@@ -124,9 +151,10 @@ def test_control_server_uses_expected_command(
     assert client.operation_pending is True
 
     assert len(captured) == 1
-    args, callback, timeout_ms = captured[0]
+    program, args, callback, timeout_ms = captured[0]
 
-    assert args == [action, SERVER_UNIT]
+    assert program == "systemctl"
+    assert args == ["--user", action, SERVER_UNIT]
     assert callable(callback)
     assert timeout_ms == expected_timeout
 
@@ -186,6 +214,7 @@ def test_verification_timeout_reports_unverified_outcome(monkeypatch):
 
 def test_command_success_starts_state_verification(monkeypatch):
     from PySide6.QtCore import QProcess
+    from leoworld_control_center.core.process import CommandResult
     from leoworld_control_center.core.systemd import (
         START_VERIFY_TIMEOUT_MS,
         SystemdClient,
@@ -206,7 +235,15 @@ def test_command_success_starts_state_verification(monkeypatch):
     )
 
     client._control_command_done(
-        "start", 0, QProcess.ExitStatus.NormalExit, ""
+        "start",
+        CommandResult(
+            program="systemctl",
+            args=("--user", "start"),
+            exit_code=0,
+            exit_status=QProcess.ExitStatus.NormalExit,
+            stdout="",
+            stderr="",
+        ),
     )
 
     assert polls == [True]
@@ -217,6 +254,7 @@ def test_command_success_starts_state_verification(monkeypatch):
 
 def test_command_failure_finishes_operation(monkeypatch):
     from PySide6.QtCore import QProcess
+    from leoworld_control_center.core.process import CommandResult
     from leoworld_control_center.core.systemd import SystemdClient
 
     client = SystemdClient()
@@ -230,7 +268,15 @@ def test_command_failure_finishes_operation(monkeypatch):
     )
 
     client._control_command_done(
-        "start", 1, QProcess.ExitStatus.NormalExit, "Unit start failed"
+        "start",
+        CommandResult(
+            program="systemctl",
+            args=("--user", "start"),
+            exit_code=1,
+            exit_status=QProcess.ExitStatus.NormalExit,
+            stdout="",
+            stderr="Unit start failed",
+        ),
     )
 
     assert results == [(False, "Unit start failed")]
@@ -296,6 +342,7 @@ def test_verify_transition_keeps_operation_pending():
 
 
 def test_command_timeout_checks_actual_server_state(monkeypatch):
+    from leoworld_control_center.core.process import CommandResult
     from leoworld_control_center.core.systemd import (
         TIMEOUT_RECOVERY_VERIFY_MS,
         SystemdClient,
@@ -317,9 +364,15 @@ def test_command_timeout_checks_actual_server_state(monkeypatch):
 
     client._control_command_done(
         "start",
-        -1,
-        None,
-        "Command timed out after 60 seconds.",
+        CommandResult(
+            program="systemctl",
+            args=("--user", "start"),
+            exit_code=-1,
+            exit_status=None,
+            stdout="",
+            stderr="Command timed out after 60 seconds.",
+            timed_out=True,
+        ),
     )
 
     assert client.operation_pending is True
@@ -331,6 +384,61 @@ def test_command_timeout_checks_actual_server_state(monkeypatch):
     assert client._operation_timeout.interval() == TIMEOUT_RECOVERY_VERIFY_MS
 
     client._operation_timeout.stop()
+
+
+def test_concurrent_refresh_timeout_does_not_corrupt_control_command(monkeypatch):
+    from PySide6.QtCore import QProcess
+    from leoworld_control_center.core.process import CommandResult
+    from leoworld_control_center.core.systemd import SystemdClient
+
+    client = SystemdClient()
+    callbacks = []
+
+    def fake_run(program, args, callback, timeout_ms=15000):
+        callbacks.append((args, callback))
+        return True
+
+    monkeypatch.setattr(client._runner, "run", fake_run)
+    monkeypatch.setattr(client, "refresh_server", lambda callback=None: None)
+
+    assert client.control_server("start") is True
+    assert len(callbacks) == 1
+    _args, control_cb = callbacks[0]
+
+    # A separate command timing out must not taint the control command's result.
+    results = []
+    client.operation_finished.connect(lambda *a: results.append(a))
+
+    control_cb(
+        CommandResult(
+            program="systemctl",
+            args=("--user", "start"),
+            exit_code=1,
+            exit_status=QProcess.ExitStatus.NormalExit,
+            stdout="",
+            stderr="Permission denied",
+            timed_out=False,
+        )
+    )
+
+    assert results == [("start", False, "Permission denied")]
+
+
+def test_systemd_cleanup_stops_timers_and_terminates_processes(monkeypatch):
+    from unittest.mock import Mock
+    from leoworld_control_center.core.systemd import SystemdClient
+
+    client = SystemdClient()
+    client._poll_timer.start()
+    client._operation_timeout.start(5000)
+    terminate_mock = Mock()
+    monkeypatch.setattr(client._runner, "terminate_all", terminate_mock)
+
+    client.cleanup()
+
+    assert client._poll_timer.isActive() is False
+    assert client._operation_timeout.isActive() is False
+    terminate_mock.assert_called_once()
 
 
 def test_structured_operation_result_emitted_for_timeout(monkeypatch):
@@ -359,16 +467,18 @@ def test_refresh_backup_service_uses_allowlisted_unit(monkeypatch):
     client = SystemdClient()
     captured = []
     monkeypatch.setattr(
-        client,
-        "_run",
-        lambda args, callback, timeout_ms=15000: captured.append(args),
+        client._runner,
+        "run",
+        lambda program, args, callback, timeout_ms=15000: captured.append((program, args)) or True,
     )
 
     client.refresh_backup_service()
 
     assert len(captured) == 1
-    assert captured[0][0] == "show"
-    assert captured[0][1] == BACKUP_SERVICE
+    assert captured[0][0] == "systemctl"
+    assert captured[0][1][0] == "--user"
+    assert captured[0][1][1] == "show"
+    assert captured[0][1][2] == BACKUP_SERVICE
 
 
 def test_server_status_model_from_properties():

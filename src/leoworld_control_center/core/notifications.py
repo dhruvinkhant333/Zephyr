@@ -1,6 +1,5 @@
 from collections import deque
 from datetime import datetime
-import re
 import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -8,6 +7,7 @@ from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon, QWidget
 
 from leoworld_control_center.core.backup import LOW_DISK_THRESHOLD_BYTES
+from leoworld_control_center.core.process import redact_sensitive_text
 from leoworld_control_center.models.backup_status import (
     BackupInventory,
     BackupServiceStatus,
@@ -33,28 +33,14 @@ MAX_ALERT_HISTORY = 100
 DEFAULT_INTENTIONAL_STOP_SECONDS = 240.0
 EPHEMERAL_TRAY_HIDE_MS = 6500
 
-_REDACT_PATTERNS = (
-    re.compile(r"(?i)(?<![\w/])/(?:login|register|changepassword|changepass)(?:\s+[^;|\r\n]+)"),
-    re.compile(r"(?i)tskey-[A-Za-z0-9_-]+"),
-    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"(?i)offline-utils(?:-auth)?\.json\b"),
-    re.compile(r"""(?i)\bpassphrase\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^,;|\r\n]+)"""),
-    re.compile(r"""(?i)\b(?:password|secret|token|api[-_]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"""),
-)
-
-
 def sanitize_alert_text(text: str) -> str:
     """Ensure alert titles/messages never expose credentials, tokens, or auth commands."""
-    raw_lines = (text or "").splitlines()
-    redacted_lines: list[str] = []
-    for line in raw_lines:
-        cleaned_line = " ".join(line.split())
-        for pattern in _REDACT_PATTERNS:
-            cleaned_line = pattern.sub("[redacted]", cleaned_line)
-        if cleaned_line:
-            redacted_lines.append(cleaned_line)
-    cleaned = " ".join(redacted_lines)
-    return cleaned[:240]
+    return redact_sensitive_text(
+        text,
+        include_auth_filenames=True,
+        collapse_whitespace=True,
+        max_length=240,
+    )
 
 
 class NotificationService(QObject):
@@ -79,8 +65,10 @@ class NotificationService(QObject):
         self._active_conditions: set[str] = set()
         self._last_notified_at: dict[str, float] = {}
         self._last_server_state: str | None = None
+        self._server_was_active: bool = False
         self._intentional_stop_until: float = 0.0
         self._intentional_stop_pending: bool = False
+        self._intentional_stop_in_progress: bool = False
         self._last_failed_backup_sig: str | None = None
         self._last_failed_backup_run_sig: str | None = None
         self._tray: QSystemTrayIcon | None = None
@@ -300,15 +288,32 @@ class NotificationService(QObject):
 
         if cur in {"active", "activating", "reloading"}:
             self._clear_condition("server:crash")
-            if not self._intentional_stop_pending and cur == "active":
-                self._intentional_stop_until = 0.0
-            return None
-
-        if not self._prefs.notify_server_crash:
+            if cur == "active":
+                self._server_was_active = True
+                self._intentional_stop_in_progress = False
+                if not self._intentional_stop_pending:
+                    self._intentional_stop_until = 0.0
             return None
 
         now = time.monotonic()
-        intentional = self._intentional_stop_pending or (now <= self._intentional_stop_until)
+        intentional = (
+            self._intentional_stop_pending
+            or self._intentional_stop_in_progress
+            or (now <= self._intentional_stop_until)
+        )
+
+        if cur == "deactivating":
+            if intentional:
+                self._intentional_stop_in_progress = True
+            return None
+
+        was_active = self._server_was_active
+        if cur in {"failed", "inactive"}:
+            self._server_was_active = False
+            self._intentional_stop_in_progress = False
+
+        if not self._prefs.notify_server_crash:
+            return None
 
         if cur == "failed":
             if self._can_emit("server:crash"):
@@ -323,15 +328,19 @@ class NotificationService(QObject):
                     message=detail,
                     source_page="server",
                 )
-        elif prev == "active" and cur == "inactive" and not intentional:
+        elif was_active and cur == "inactive" and not intentional:
             if self._can_emit("server:crash"):
                 unit = status.unit_name or "Minecraft server unit"
+                if prev == "deactivating":
+                    msg = f"{unit} transitioned from active through deactivating to inactive."
+                else:
+                    msg = f"{unit} transitioned from active to inactive."
                 return self._emit_alert(
                     event_key="server:crash",
                     category="server",
                     severity="warning",
                     title="Minecraft Server Stopped Unexpectedly",
-                    message=f"{unit} transitioned from active to inactive.",
+                    message=msg,
                     source_page="server",
                 )
         return None

@@ -787,8 +787,12 @@ class MainWindow(QMainWindow):
             return
 
         self.refresh_timer.stop()
-        if getattr(self, "_auto_start", False) and hasattr(self, "performance_service"):
-            self.performance_service.save()
+        if hasattr(self, "performance_service"):
+            self.performance_service.cleanup(
+                persist=getattr(self, "_auto_start", False)
+            )
+        if hasattr(self.systemd, "cleanup"):
+            self.systemd.cleanup()
         if hasattr(self, "logs"):
             self.logs.cleanup()
         if hasattr(self, "server_diagnostics"):

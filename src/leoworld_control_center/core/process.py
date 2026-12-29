@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import re
 from typing import Callable
 
 from PySide6.QtCore import QObject, QProcess, QTimer
@@ -17,6 +18,64 @@ ALLOWED_EXECUTABLES = frozenset({
 })
 
 DEFAULT_COMMAND_TIMEOUT_MS = 15000
+
+_SENSITIVE_TEXT_PATTERNS = (
+    re.compile(
+        r"(?i)(?<![\w/])/(?:login|register|changepassword|changepass)(?:\s+[^;|\r\n]+)"
+    ),
+    re.compile(r"(?i)tskey-[A-Za-z0-9_-]+"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(
+        r"""(?i)\bpassphrase\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^,;|\r\n]+)"""
+    ),
+    re.compile(
+        r"""(?i)\b(?:password|secret|token|api[-_]?key)\s*[:=]\s*(?:"[^"]*"|'[^']*'|\S+)"""
+    ),
+)
+
+_AUTH_FILENAME_PATTERN = re.compile(r"(?i)offline-utils(?:-auth)?\.json\b")
+
+
+def redact_sensitive_text(
+    text: str,
+    *,
+    include_auth_filenames: bool = False,
+    collapse_whitespace: bool = False,
+    max_length: int | None = None,
+) -> str:
+    """Redact auth commands, tokens, passphrases, credentials, and optional auth filenames."""
+    raw = text or ""
+    if not raw:
+        return ""
+
+    patterns = (
+        (*_SENSITIVE_TEXT_PATTERNS, _AUTH_FILENAME_PATTERN)
+        if include_auth_filenames
+        else _SENSITIVE_TEXT_PATTERNS
+    )
+
+    if collapse_whitespace:
+        redacted_lines: list[str] = []
+        for line in raw.splitlines():
+            cleaned_line = " ".join(line.split())
+            for pattern in patterns:
+                cleaned_line = pattern.sub("[redacted]", cleaned_line)
+            if cleaned_line:
+                redacted_lines.append(cleaned_line)
+        cleaned = " ".join(redacted_lines)
+    else:
+        lines = raw.splitlines(keepends=True)
+        out_parts: list[str] = []
+        for line in lines:
+            cleaned_line = line
+            for pattern in patterns:
+                cleaned_line = pattern.sub("[redacted]", cleaned_line)
+            out_parts.append(cleaned_line)
+        cleaned = "".join(out_parts)
+
+    if max_length is not None and max_length >= 0:
+        return cleaned[:max_length]
+    return cleaned
 
 
 def format_bytes(num_bytes: int | None) -> str:

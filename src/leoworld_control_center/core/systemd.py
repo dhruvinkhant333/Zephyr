@@ -1,5 +1,6 @@
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
+from leoworld_control_center.core.process import AsyncCommandRunner, CommandResult
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -21,13 +22,6 @@ COMMAND_TIMEOUT_MS = 15000
 START_VERIFY_TIMEOUT_MS = 60000
 STOP_VERIFY_TIMEOUT_MS = 210000
 TIMEOUT_RECOVERY_VERIFY_MS = 30000
-
-
-def command_succeeded(code, status) -> bool:
-    return (
-        code == 0
-        and status == QProcess.ExitStatus.NormalExit
-    )
 
 
 def parse_properties(output: str) -> dict[str, str]:
@@ -53,7 +47,7 @@ class SystemdClient(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self._processes = []
+        self._runner = AsyncCommandRunner(self)
 
         self._server_refresh_in_flight = False
         self._server_refresh_callbacks = []
@@ -63,7 +57,6 @@ class SystemdClient(QObject):
 
         self._active_operation = None
         self._target_state = None
-        self._timed_out_command = False
         self._pending_outcome = None
         self._pending_verified_state = "unknown"
 
@@ -83,85 +76,12 @@ class SystemdClient(QObject):
 
     @property
     def has_running_processes(self):
-        return any(
-            process.state() != QProcess.ProcessState.NotRunning
-            for process in self._processes
-        )
+        return self._runner.has_running_processes
 
-    def _run(self, args, callback, timeout_ms=COMMAND_TIMEOUT_MS):
-        process = QProcess(self)
-        self._processes.append(process)
-
-        timeout = QTimer(process)
-        timeout.setSingleShot(True)
-
-        completed = False
-        timed_out = False
-
-        def finish(code, status, startup_error=""):
-            nonlocal completed
-
-            if completed:
-                return
-
-            completed = True
-            timeout.stop()
-
-            stdout = bytes(
-                process.readAllStandardOutput()
-            ).decode("utf-8", errors="replace")
-
-            stderr = bytes(
-                process.readAllStandardError()
-            ).decode("utf-8", errors="replace")
-
-            if timed_out:
-                stderr = (
-                    f"Command timed out after "
-                    f"{timeout_ms / 1000:g} seconds."
-                )
-            elif startup_error and not stderr.strip():
-                stderr = startup_error
-            elif not command_succeeded(code, status) and not stderr.strip():
-                if status == QProcess.ExitStatus.CrashExit:
-                    stderr = "systemctl terminated unexpectedly."
-                else:
-                    stderr = f"systemctl exited with code {code}."
-
-            try:
-                callback(code, status, stdout, stderr)
-            finally:
-                if process in self._processes:
-                    self._processes.remove(process)
-                process.deleteLater()
-
-        def on_timeout():
-            nonlocal timed_out
-
-            if completed:
-                return
-
-            timed_out = True
-            self._timed_out_command = True
-            process.kill()
-
-        def on_finished(code, status):
-            finish(code, status)
-
-        def on_error(error):
-            if error == QProcess.ProcessError.FailedToStart:
-                finish(
-                    -1,
-                    QProcess.ExitStatus.CrashExit,
-                    process.errorString(),
-                )
-
-        process.finished.connect(on_finished)
-        process.errorOccurred.connect(on_error)
-        timeout.timeout.connect(on_timeout)
-
-        timeout.start(timeout_ms)
-        process.start("systemctl", ["--user", *args])
+    def cleanup(self) -> None:
+        self._poll_timer.stop()
+        self._operation_timeout.stop()
+        self._runner.terminate_all()
 
     def refresh_server(self, callback=None):
         if callback is not None:
@@ -173,6 +93,7 @@ class SystemdClient(QObject):
         self._server_refresh_in_flight = True
 
         args = [
+            "--user",
             "show",
             SERVER_UNIT,
             "--property=Id",
@@ -194,17 +115,17 @@ class SystemdClient(QObject):
             "--property=NRestarts",
         ]
 
-        def complete(code, status, stdout, stderr):
+        def complete(result: CommandResult) -> None:
             self._server_refresh_in_flight = False
 
             data = None
 
-            if command_succeeded(code, status):
-                data = parse_properties(stdout)
+            if result.succeeded:
+                data = parse_properties(result.stdout)
                 self.status_received.emit(data)
             else:
                 self.error_occurred.emit(
-                    stderr.strip() or "Unable to inspect server."
+                    result.stderr.strip() or "Unable to inspect server."
                 )
 
             callbacks = self._server_refresh_callbacks
@@ -213,7 +134,9 @@ class SystemdClient(QObject):
             for pending_callback in callbacks:
                 pending_callback(data)
 
-        self._run(args, complete)
+        self._runner.run(
+            "systemctl", args, complete, timeout_ms=COMMAND_TIMEOUT_MS
+        )
 
     def refresh_backup_timer(self):
         if self._backup_refresh_in_flight:
@@ -222,6 +145,7 @@ class SystemdClient(QObject):
         self._backup_refresh_in_flight = True
 
         args = [
+            "--user",
             "show",
             BACKUP_TIMER,
             "--property=Id",
@@ -235,19 +159,21 @@ class SystemdClient(QObject):
             "--property=Result",
         ]
 
-        def complete(code, status, stdout, stderr):
+        def complete(result: CommandResult) -> None:
             self._backup_refresh_in_flight = False
 
-            if command_succeeded(code, status):
+            if result.succeeded:
                 self.backup_timer_received.emit(
-                    parse_properties(stdout)
+                    parse_properties(result.stdout)
                 )
             else:
                 self.error_occurred.emit(
-                    stderr.strip() or "Unable to inspect backup timer."
+                    result.stderr.strip() or "Unable to inspect backup timer."
                 )
 
-        self._run(args, complete)
+        self._runner.run(
+            "systemctl", args, complete, timeout_ms=COMMAND_TIMEOUT_MS
+        )
 
     def refresh_backup_service(self):
         if self._backup_service_refresh_in_flight:
@@ -256,6 +182,7 @@ class SystemdClient(QObject):
         self._backup_service_refresh_in_flight = True
 
         args = [
+            "--user",
             "show",
             BACKUP_SERVICE,
             "--property=Id",
@@ -270,19 +197,21 @@ class SystemdClient(QObject):
             "--property=Result",
         ]
 
-        def complete(code, status, stdout, stderr):
+        def complete(result: CommandResult) -> None:
             self._backup_service_refresh_in_flight = False
 
-            if command_succeeded(code, status):
+            if result.succeeded:
                 self.backup_service_received.emit(
-                    parse_properties(stdout)
+                    parse_properties(result.stdout)
                 )
             else:
                 self.error_occurred.emit(
-                    stderr.strip() or "Unable to inspect backup service."
+                    result.stderr.strip() or "Unable to inspect backup service."
                 )
 
-        self._run(args, complete)
+        self._runner.run(
+            "systemctl", args, complete, timeout_ms=COMMAND_TIMEOUT_MS
+        )
 
     def control_server(self, action: str):
         if action not in ALLOWED_SERVER_ACTIONS:
@@ -302,7 +231,6 @@ class SystemdClient(QObject):
         self._target_state = (
             "inactive" if action == "stop" else "active"
         )
-        self._timed_out_command = False
         self._pending_outcome = None
         self._pending_verified_state = "unknown"
 
@@ -317,35 +245,24 @@ class SystemdClient(QObject):
             else START_VERIFY_TIMEOUT_MS
         )
 
-        self._run(
-            [action, SERVER_UNIT],
-            lambda code, status, stdout, stderr: self._control_command_done(
-                action, code, status, stderr
+        self._runner.run(
+            "systemctl",
+            ["--user", action, SERVER_UNIT],
+            lambda result: self._control_command_done(
+                action, result
             ),
             timeout_ms=timeout_ms,
         )
 
         return True
 
-    def _control_command_done(
-        self, action, code, status, stderr, timed_out=None
-    ):
+    def _control_command_done(self, action: str, result: CommandResult):
         if self._active_operation != action:
             return
 
-        is_timeout = (
-            timed_out
-            if timed_out is not None
-            else (
-                self._timed_out_command
-                or stderr.strip().startswith("Command timed out after ")
-            )
-        )
-        self._timed_out_command = False
-
         # Killing the systemctl client does not prove that systemd
         # cancelled the underlying job. Inspect the actual unit state.
-        if is_timeout:
+        if result.timed_out:
             self.operation_state_changed.emit(
                 "verifying",
                 "systemctl client timed out; checking the actual server state...",
@@ -354,12 +271,12 @@ class SystemdClient(QObject):
             self._poll_operation()
             return
 
-        if not command_succeeded(code, status):
+        if not result.succeeded:
             self._pending_outcome = OperationOutcome.COMMAND_FAILED
             self._pending_verified_state = "unknown"
             self._finish_operation(
                 False,
-                stderr.strip() or f"Server {action} command failed.",
+                result.stderr.strip() or f"Server {action} command failed.",
             )
             return
 
@@ -446,7 +363,6 @@ class SystemdClient(QObject):
 
         self._active_operation = None
         self._target_state = None
-        self._timed_out_command = False
         self._pending_outcome = None
         self._pending_verified_state = "unknown"
 

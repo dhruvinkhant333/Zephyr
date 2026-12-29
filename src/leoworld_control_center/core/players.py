@@ -8,7 +8,11 @@ import uuid
 
 from PySide6.QtCore import QObject, Signal
 
-from leoworld_control_center.core.process import AsyncCommandRunner, CommandResult
+from leoworld_control_center.core.process import (
+    AsyncCommandRunner,
+    CommandResult,
+    redact_sensitive_text,
+)
 from leoworld_control_center.core.server_config import (
     DEFAULT_SERVER_DIR,
     ServerConfigInfo,
@@ -216,13 +220,10 @@ def parse_sanitized_journal_sessions(
         if not line:
             continue
 
-        # Never parse chat messages or authentication command lines.
-        lower_line = line.lower()
+        # Never parse chat messages or lines containing credentials/auth commands.
         if (
             _CHAT_PREFIX_RE.search(line)
-            or "/login" in lower_line
-            or "/register" in lower_line
-            or "password" in lower_line
+            or redact_sensitive_text(line, include_auth_filenames=True) != line
         ):
             continue
 

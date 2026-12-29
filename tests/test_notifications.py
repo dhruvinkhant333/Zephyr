@@ -571,3 +571,89 @@ def test_tray_lifecycle_ephemeral_timing_menu_cleanup_and_quit_guard(
     monkeypatch.setattr(type(win.systemd), "operation_pending", property(lambda _s: False))
     win._quit_from_tray()
     assert quit_calls == [True]
+
+
+def test_unexpected_stop_through_deactivating_and_intentional_suppression(monkeypatch):
+    _app = QApplication.instance() or QApplication([])
+    clock = [500.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    svc = NotificationService(
+        preferences=NotificationPreferences(
+            desktop_notifications_enabled=False,
+            tray_icon_enabled=False,
+            cooldown_seconds=300,
+        )
+    )
+    svc.set_tray_available_for_test(False)
+
+    # 1. Unexpected stop observed as active -> deactivating -> inactive must alert once
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="active", sub_state="running")
+    ) is None
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="deactivating", sub_state="stop-sigterm")
+    ) is None
+    alert = svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="inactive", sub_state="dead")
+    )
+    assert alert is not None
+    assert alert.event_key == "server:crash"
+    assert "deactivating" in alert.message
+    assert "mc.service" in alert.message
+
+    # Repeated inactive polls do not re-alert
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="inactive", sub_state="dead")
+    ) is None
+
+    # 2. Intentional stop across active -> deactivating -> inactive stays suppressed
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="active", sub_state="running")
+    ) is None
+    svc.mark_intentional_server_action("stop", duration_seconds=60.0)
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="deactivating", sub_state="stop-sigterm")
+    ) is None
+    clock[0] += 10.0
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="inactive", sub_state="dead")
+    ) is None
+
+    # 3. Pending operation latched during deactivating stays suppressed even after grace expires
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="active", sub_state="running")
+    ) is None
+    svc.set_intentional_operation_pending(True)
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="deactivating", sub_state="stop-sigterm")
+    ) is None
+    svc.set_intentional_operation_pending(False, grace_seconds=0.0)
+    clock[0] += 30.0
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="inactive", sub_state="dead")
+    ) is None
+
+    # 4. Restart (active -> deactivating -> activating -> active) does not alert
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="active", sub_state="running")
+    ) is None
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="deactivating", sub_state="stop-sigterm")
+    ) is None
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="activating", sub_state="start")
+    ) is None
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="active", sub_state="running")
+    ) is None
+
+    # 5. active -> deactivating -> failed alerts critically
+    assert svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="deactivating", sub_state="stop-sigterm")
+    ) is None
+    failed = svc.evaluate_server_status(
+        ServerStatus(unit_name="mc.service", active_state="failed", sub_state="failed", result="exit-code")
+    )
+    assert failed is not None
+    assert failed.severity == "critical"

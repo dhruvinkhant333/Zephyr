@@ -17,7 +17,7 @@ class FakeProcess:
 
 def test_no_running_processes():
     client = SystemdClient()
-    client._processes = [
+    client._runner._processes = [
         FakeProcess(QProcess.ProcessState.NotRunning),
     ]
 
@@ -26,7 +26,7 @@ def test_no_running_processes():
 
 def test_running_process_is_detected():
     client = SystemdClient()
-    client._processes = [
+    client._runner._processes = [
         FakeProcess(QProcess.ProcessState.Running),
     ]
 
@@ -73,7 +73,9 @@ def test_close_is_allowed_when_idle():
         systemd=SimpleNamespace(
             operation_pending=False,
             has_running_processes=False,
+            cleanup=Mock(),
         ),
+        performance_service=SimpleNamespace(cleanup=Mock()),
         statusBar=Mock(return_value=Mock()),
         refresh_timer=Mock(),
     )
@@ -82,6 +84,8 @@ def test_close_is_allowed_when_idle():
     MainWindow.closeEvent(fake, event)
 
     fake.refresh_timer.stop.assert_called_once()
+    fake.systemd.cleanup.assert_called_once()
+    fake.performance_service.cleanup.assert_called_once_with(persist=False)
     event.accept.assert_called_once()
     event.ignore.assert_not_called()
 

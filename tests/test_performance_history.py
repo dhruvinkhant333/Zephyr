@@ -403,3 +403,82 @@ def test_performance_ui_charts_and_window_integration(tmp_path, monkeypatch):
     assert window.stack.currentWidget() is window.performance_page
 
     window.close()
+
+
+def test_debounced_save_avoids_rewrite_every_5s_and_flushes_on_cleanup_and_clear(tmp_path):
+    history_path = tmp_path / "performance_history.json"
+    clock = FakeClock()
+    svc = PerformanceHistoryService(
+        history_path=history_path,
+        flush_interval_seconds=60.0,
+        clock=clock.monotonic,
+        now_fn=clock.now,
+    )
+
+    save_calls = []
+    orig_save = svc.save
+
+    def spy_save():
+        save_calls.append(clock.monotonic())
+        return orig_save()
+
+    svc.save = spy_save
+
+    # First observation persists immediately (no prior flush timestamp)
+    svc.record_observation(_active_status(cpu_nsec=1_000_000_000), _health(), persist=True)
+    assert len(save_calls) == 1
+    assert svc.is_dirty is False
+
+    # Next 11 ticks at 5s intervals (t+5s .. t+55s) stay in memory only
+    for i in range(1, 12):
+        clock.advance(5.0)
+        svc.record_observation(
+            _active_status(cpu_nsec=(i + 1) * 1_000_000_000),
+            _health(),
+            persist=True,
+        )
+    assert len(save_calls) == 1
+    assert svc.is_dirty is True
+
+    # At t+60s, debounced flush fires once
+    clock.advance(5.0)
+    svc.record_observation(_active_status(cpu_nsec=13_000_000_000), _health(), persist=True)
+    assert len(save_calls) == 2
+    assert svc.is_dirty is False
+
+    # Add an unflushed observation, then verify cleanup() guarantees flush
+    clock.advance(5.0)
+    svc.record_observation(_active_status(cpu_nsec=14_000_000_000), _health(), persist=True)
+    assert len(save_calls) == 2
+    assert svc.is_dirty is True
+    assert svc.cleanup(persist=True) is True
+    assert len(save_calls) == 3
+    assert svc.is_dirty is False
+
+    # cleanup() when clean performs no redundant write
+    assert svc.cleanup(persist=True) is False
+    assert len(save_calls) == 3
+
+    # clear_history(persist=True) always flushes immediately even inside debounce window
+    clock.advance(5.0)
+    svc.clear_history(persist=True)
+    assert len(save_calls) == 4
+    assert svc.is_dirty is False
+    persisted = json.loads(history_path.read_text(encoding="utf-8"))
+    assert persisted["samples"] == []
+
+    # Loading an existing file anchors debounce timer so the very next 5s poll doesn't rewrite
+    reloaded = PerformanceHistoryService(
+        history_path=history_path,
+        flush_interval_seconds=60.0,
+        clock=clock.monotonic,
+        now_fn=clock.now,
+    )
+    reloaded.load()
+    reload_saves = []
+    orig_reload_save = reloaded.save
+    reloaded.save = lambda: (reload_saves.append(clock.monotonic()), orig_reload_save())[1]
+    clock.advance(5.0)
+    reloaded.record_observation(_active_status(), _health(), persist=True)
+    assert reload_saves == []
+    assert reloaded.is_dirty is True
