@@ -152,11 +152,13 @@ class SettingsPage(BasePage):
         self.session_auto_card.body_layout.addLayout(auto_form)
         self.page_layout.addWidget(self.session_auto_card)
 
-        tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
-        tuning_note = QLabel(
+        self.tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
+        tuning_card = self.tuning_card
+        self.tuning_note = QLabel(
             "Changes show a diff preview, require confirmation, create a .pre-change backup, "
             "and write atomically. server-ip and authentication files are never modified."
         )
+        tuning_note = self.tuning_note
         tuning_note.setObjectName("muted")
         tuning_note.setWordWrap(True)
         tuning_card.body_layout.addWidget(tuning_note)
@@ -529,12 +531,32 @@ class SettingsPage(BasePage):
 
     def set_advanced_mode(self, enabled: bool) -> None:
         adv = bool(enabled)
+        self._advanced_mode = adv
         self.perf_card.setVisible(adv)
         self.diag_card.setVisible(adv)
         for field in (self.log_limit_combo, self.auto_follow_check, self.wrap_lines_check):
             self.pref_form.setRowVisible(field, adv)
         self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
+
+        owner_label = self.pref_form.labelForField(self.owner_username_edit)
         if adv:
+            self.keep_awake_check.setText(
+                "Keep host awake while server session is active (systemd-inhibit)"
+            )
+            self.backup_on_stop_check.setText(
+                "Trigger leoworld-backup.service automatically after server stops"
+            )
+            self.tuning_card.set_heading("HOST+PLAY SERVER TUNING (server.properties)")
+            self.tuning_note.setText(
+                "Changes show a diff preview, require confirmation, create a .pre-change backup, "
+                "and write atomically. server-ip and authentication files are never modified."
+            )
+            self.tuning_whitelist_check.setText("Require whitelist (white-list=true)")
+            self.tuning_enforce_wl_check.setText(
+                "Enforce whitelist immediately (enforce-whitelist=true)"
+            )
+            if owner_label is not None:
+                owner_label.setText("Owner Minecraft Username")
             self.notifications_enabled_check.setText(
                 "Enable deduplicated KDE desktop notifications for critical alerts"
             )
@@ -548,6 +570,20 @@ class SettingsPage(BasePage):
                 "Sustained CPU / memory overload incidents"
             )
         else:
+            self.keep_awake_check.setText("Keep PC awake while playing")
+            self.backup_on_stop_check.setText(
+                "Automatically back up world after stopping"
+            )
+            self.tuning_card.set_heading("WORLD & PERFORMANCE TUNING")
+            self.tuning_note.setText(
+                "Changes are previewed and backed up before saving. Restart the server after applying."
+            )
+            self.tuning_whitelist_check.setText(
+                "Friends-only mode (only listed friends can join)"
+            )
+            self.tuning_enforce_wl_check.setText("Kick unlisted players immediately")
+            if owner_label is not None:
+                owner_label.setText("Your Minecraft Username")
             self.notifications_enabled_check.setText(
                 "Enable desktop notifications for important alerts"
             )
@@ -644,6 +680,8 @@ class SettingsPage(BasePage):
             self.tuning_enforce_wl_check.setChecked(config.enforce_whitelist)
         self.tuning_status_label.setText(
             "Current values loaded from server.properties. Restart required after applying changes."
+            if getattr(self, "_advanced_mode", False)
+            else "Restart server after saving for changes to take effect."
         )
 
     def _emit_tuning_request(self) -> None:

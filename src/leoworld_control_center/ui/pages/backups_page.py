@@ -89,13 +89,13 @@ class BackupsPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        notice = InfoBanner(
+        self.notice_banner = InfoBanner(
             "Read-only inspection: uses existing `leoworld-backup.timer` and `leoworld-backup.service`. "
             "Retention (7 daily, 4 weekly) is never modified, no backups are triggered or deleted, and "
             "verified structure does not guarantee live world bootability.",
             "info",
         )
-        self.page_layout.addWidget(notice)
+        self.page_layout.addWidget(self.notice_banner)
 
         top_grid = QGridLayout()
         top_grid.setSpacing(16)
@@ -216,6 +216,14 @@ class BackupsPage(BasePage):
         self.runs_table.setMinimumHeight(170)
         self.runs_card.body_layout.addWidget(self.runs_table)
         self.page_layout.addWidget(self.runs_card)
+
+        self.set_advanced_mode(False)
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        adv = bool(enabled)
+        self.notice_banner.setVisible(adv)
+        self.timer_card.setVisible(adv)
+        self.service_card.setVisible(adv)
 
     def update_timer(self, timer: BackupTimerStatus) -> None:
         self.timer_badge.set_state(

@@ -717,10 +717,10 @@ def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
     window.operation_finished("stop", True, "Server state verified: inactive.")
     assert len(net_refreshes) == 1
 
-    # 4. InviteFriendsDialog Local-Only note
+    # 4. InviteFriendsDialog Local-Only note (Simple Mode wording)
     dlg = window.overview_page.build_invite_dialog()
     assert dlg.local_only_note.isHidden() is False
-    assert "this laptop only" in dlg.local_only_note.text().lower()
+    assert "only on this pc" in dlg.local_only_note.text().lower()
     dlg.close()
 
     # 5. Reset to Defaults confirms and respects Cancel; Simple/Advanced notification wording
@@ -737,5 +737,112 @@ def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
     assert "crash" in window.settings_page.notify_server_crash_check.text().lower()
     window.sidebar.advanced_mode_toggle.setChecked(True)
     assert "systemd" in window.settings_page.notify_server_crash_check.text().lower()
+
+    window.close()
+
+
+def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
+    from PySide6.QtWidgets import QSizePolicy
+    from leoworld_control_center.core.server_config import ServerConfigInfo
+    from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
+
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    window.update_server_config(
+        ServerConfigInfo(
+            server_dir=str(tmp_path),
+            properties_path=str(tmp_path / "server.properties"),
+            exists=True,
+            server_ip="127.0.0.1",
+            server_port="25565",
+            online_mode=False,
+            whitelist=False,
+        )
+    )
+    window.update_players(
+        PlayerInventory(
+            server_dir=str(tmp_path),
+            directory_exists=True,
+            data_state=PlayerDataState.CACHED_OFFLINE,
+            state_label="Offline (Cached Files)",
+            data_source_note="Server is stopped. Online player list is inactive.",
+        )
+    )
+
+    # 1. OverviewPage: Network card spans 2 columns in Simple Mode, no footer/auth banner/ts_ip
+    ov = window.overview_page
+    idx = ov._summary_grid.indexOf(ov.network_card)
+    assert ov._summary_grid.getItemPosition(idx) == (1, 0, 1, 2)
+    assert ov.app_card.isHidden() is True
+    assert ov._footer_notice.isHidden() is True
+    assert ov.auth_banner.isHidden() is True
+    assert ov.network_kv._values["ts_ip"].isHidden() is True
+    assert ov.server_kv._key_labels["auth"].text() == "Login Check"
+    assert ov.backup_kv._key_labels["timer"].text() == "Auto Backup"
+    assert ov.network_kv._key_labels["reachability"].text() == "Friends Access"
+
+    # 2. InviteFriendsDialog in Simple Mode uses plain gamer wording
+    simple_dlg = ov.build_invite_dialog()
+    assert simple_dlg.mode_badge.text() == "This PC Only"
+    assert "Friends-Only Lock is OFF" in simple_dlg.safety_warning_banner.label.text()
+    assert "OPTION 1: PRIVATE" in simple_dlg.ts_card.heading_label.text()
+    assert "online-mode=false" not in simple_dlg.safety_warning_banner.label.text()
+    simple_dlg.close()
+
+    # 3. PlayersPage: hugs content, hides dev banners & UUID columns in Simple Mode
+    pp = window.players_page
+    assert pp.wl_card.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Maximum
+    assert pp.notice_banner.isHidden() is True
+    assert pp.auth_banner.isHidden() is True
+    assert pp.wl_card.heading_label.text() == "ALLOWED FRIENDS"
+    assert pp.whitelist_table.isColumnHidden(1) is True
+    assert pp.whitelist_table.isColumnHidden(2) is True
+    assert "Start a session on Overview" in pp.online_status_label.text()
+
+    # 4. BackupsPage: hides technical banner & systemd unit cards in Simple Mode
+    bp = window.backups_page
+    assert bp.notice_banner.isHidden() is True
+    assert bp.timer_card.isHidden() is True
+    assert bp.service_card.isHidden() is True
+
+    # 5. SettingsPage: plain labels in Simple Mode
+    sp = window.settings_page
+    assert sp.keep_awake_check.text() == "Keep PC awake while playing"
+    assert sp.backup_on_stop_check.text() == "Automatically back up world after stopping"
+    assert sp.tuning_card.heading_label.text() == "WORLD & PERFORMANCE TUNING"
+    assert sp.tuning_whitelist_check.text() == "Friends-only mode (only listed friends can join)"
+
+    # Toggle Advanced Mode ON -> all original layouts, banners, UUID columns, and technical labels restored
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    idx_adv = ov._summary_grid.indexOf(ov.network_card)
+    assert ov._summary_grid.getItemPosition(idx_adv) == (1, 0, 1, 1)
+    assert ov.app_card.isHidden() is False
+    assert ov._footer_notice.isHidden() is False
+    assert ov.auth_banner.isHidden() is False
+    assert ov.network_kv._values["ts_ip"].isHidden() is False
+    assert ov.server_kv._key_labels["auth"].text() == "Player Auth (online-mode)"
+
+    adv_dlg = ov.build_invite_dialog()
+    assert adv_dlg.mode_badge.text() == "Local-Only"
+    assert "white-list=false" in adv_dlg.safety_warning_banner.label.text()
+    adv_dlg.close()
+
+    assert pp.notice_banner.isHidden() is False
+    assert pp.auth_banner.isHidden() is False
+    assert pp.wl_card.heading_label.text() == "FRIENDS WHITELIST (whitelist.json)"
+    assert pp.whitelist_table.isColumnHidden(1) is False
+    assert pp.whitelist_table.isColumnHidden(2) is False
+
+    assert bp.notice_banner.isHidden() is False
+    assert bp.timer_card.isHidden() is False
+    assert bp.service_card.isHidden() is False
+
+    assert "systemd-inhibit" in sp.keep_awake_check.text()
+    assert "leoworld-backup.service" in sp.backup_on_stop_check.text()
+    assert "server.properties" in sp.tuning_card.heading_label.text()
+    assert "white-list=true" in sp.tuning_whitelist_check.text()
 
     window.close()

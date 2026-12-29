@@ -273,7 +273,8 @@ class OverviewPage(BasePage):
         self.server_card.body_layout.addLayout(controls)
         self.page_layout.addWidget(self.server_card)
 
-        grid = QGridLayout()
+        self._summary_grid = QGridLayout()
+        grid = self._summary_grid
         grid.setSpacing(16)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
@@ -363,13 +364,13 @@ class OverviewPage(BasePage):
         self.alerts_card.hide()
         self.page_layout.addWidget(self.alerts_card)
 
-        notice = QLabel(
+        self._footer_notice = QLabel(
             "Read-only monitoring is active. Refreshing the dashboard never edits "
             "server configuration, world files, or backup data."
         )
-        notice.setObjectName("muted")
-        notice.setWordWrap(True)
-        self.page_layout.addWidget(notice)
+        self._footer_notice.setObjectName("muted")
+        self._footer_notice.setWordWrap(True)
+        self.page_layout.addWidget(self._footer_notice)
         self.page_layout.addStretch()
 
         self.set_advanced_mode(False)
@@ -381,12 +382,45 @@ class OverviewPage(BasePage):
         return qVersion()
 
     def set_advanced_mode(self, enabled: bool) -> None:
-        self._advanced_mode = bool(enabled)
-        self.app_card.setVisible(self._advanced_mode)
+        adv = bool(enabled)
+        self._advanced_mode = adv
+        self.app_card.setVisible(adv)
+        self._footer_notice.setVisible(adv)
         for key in ("unit", "pid", "endpoint"):
-            self.server_kv.set_row_visible(key, self._advanced_mode)
-        self.storage_kv.set_row_visible("filesystem", self._advanced_mode)
-        self.network_kv.set_row_visible("listener", self._advanced_mode)
+            self.server_kv.set_row_visible(key, adv)
+        self.storage_kv.set_row_visible("filesystem", adv)
+        self.network_kv.set_row_visible("listener", adv)
+        self.network_kv.set_row_visible("ts_ip", adv)
+
+        # Avoid bottom-right empty hole in Simple Mode by spanning Network card across both columns.
+        self._summary_grid.removeWidget(self.network_card)
+        self._summary_grid.removeWidget(self.app_card)
+        if adv:
+            self._summary_grid.addWidget(self.network_card, 1, 0, 1, 1)
+            self._summary_grid.addWidget(self.app_card, 1, 1, 1, 1)
+        else:
+            self._summary_grid.addWidget(self.network_card, 1, 0, 1, 2)
+
+        # Plain gamer wording in Simple Mode; original technical labels in Advanced Mode.
+        self.server_kv.set_label("auth", "Player Auth (online-mode)" if adv else "Login Check")
+        self.server_kv.set_label("load", "Load & Overload Status" if adv else "Server Health")
+        self.backup_kv.set_label("timer", "Timer State" if adv else "Auto Backup")
+        self.backup_kv.set_label("next", "Next Execution" if adv else "Next Backup")
+        self.backup_kv.set_label("last", "Last Service Run" if adv else "Last Backup")
+        self.backup_kv.set_label("inventory", "Snapshots" if adv else "Saved Copies")
+        self.network_kv.set_label(
+            "reachability", "Remote Tailscale Access" if adv else "Friends Access"
+        )
+        if self._online_mode is False:
+            self.auth_banner.setVisible(adv)
+            self.server_kv.set_value(
+                "auth",
+                "Disabled (online-mode=false — no Mojang/Microsoft verification)"
+                if adv
+                else "Offline mode (use Friends-Only list)",
+            )
+        else:
+            self.auth_banner.hide()
 
     def build_invite_dialog(self) -> InviteFriendsDialog:
         dialog = InviteFriendsDialog(
@@ -395,6 +429,7 @@ class OverviewPage(BasePage):
             online_mode=self._online_mode,
             whitelist_enabled=self._whitelist_enabled,
             crossplay=self._crossplay,
+            simple_mode=not self._advanced_mode,
             parent=self,
         )
         dialog.address_copied.connect(self.join_address_copied.emit)
@@ -655,12 +690,17 @@ class OverviewPage(BasePage):
         if config.online_mode is False:
             self.server_kv.set_value(
                 "auth",
-                "Disabled (online-mode=false — no Mojang/Microsoft verification)",
+                "Disabled (online-mode=false — no Mojang/Microsoft verification)"
+                if self._advanced_mode
+                else "Offline mode (use Friends-Only list)",
             )
             self.auth_banner.set_message(OFFLINE_MODE_WARNING, "warning")
-            self.auth_banner.show()
+            self.auth_banner.setVisible(self._advanced_mode)
         elif config.online_mode is True:
-            self.server_kv.set_value("auth", "Enabled (online-mode=true)")
+            self.server_kv.set_value(
+                "auth",
+                "Enabled (online-mode=true)" if self._advanced_mode else "Online (Mojang verified)",
+            )
             self.auth_banner.hide()
         else:
             self.server_kv.set_value("auth", "Unknown")

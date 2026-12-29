@@ -1129,20 +1129,24 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage("Preferences reset to defaults.")
 
+    def _apply_navigation_mode(self, is_advanced: bool) -> None:
+        if hasattr(self, "sidebar"):
+            self.sidebar.set_advanced_mode(is_advanced)
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "players_page"):
+            self.players_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "backups_page"):
+            self.backups_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "settings_page"):
+            self.settings_page.set_advanced_mode(is_advanced)
+        if not is_advanced and self._current_page_key not in SIMPLE_NAV_KEYS:
+            self.navigate_to("overview")
+
     def _apply_settings(self, settings: AppSettings) -> None:
         self._settings = settings
         self.setStyleSheet(build_stylesheet(settings.theme))
-        if hasattr(self, "sidebar"):
-            is_advanced = settings.ui_mode == "advanced"
-            self.sidebar.set_advanced_mode(is_advanced)
-            if hasattr(self, "overview_page"):
-                self.overview_page.set_advanced_mode(is_advanced)
-            if hasattr(self, "players_page"):
-                self.players_page.set_advanced_mode(is_advanced)
-            if hasattr(self, "settings_page"):
-                self.settings_page.set_advanced_mode(is_advanced)
-            if not is_advanced and self._current_page_key not in SIMPLE_NAV_KEYS:
-                self.navigate_to("overview")
+        self._apply_navigation_mode(settings.ui_mode == "advanced")
         if hasattr(self, "overview_page"):
             self.overview_page.set_hardware_profile(
                 settings.hardware_profile,

@@ -57,6 +57,7 @@ class Card(QFrame):
         self.body_layout.setContentsMargins(20, 18, 20, 18)
         self.body_layout.setSpacing(12)
 
+        self.heading_label: QLabel | None = None
         if heading or accessory is not None:
             header_row = QHBoxLayout()
             header_row.setContentsMargins(0, 0, 0, 0)
@@ -65,6 +66,7 @@ class Card(QFrame):
             if heading:
                 heading_label = QLabel(heading)
                 heading_label.setObjectName("cardHeading")
+                self.heading_label = heading_label
                 header_row.addWidget(heading_label)
 
             header_row.addStretch()
@@ -73,6 +75,10 @@ class Card(QFrame):
                 header_row.addWidget(accessory)
 
             self.body_layout.addLayout(header_row)
+
+    def set_heading(self, text: str) -> None:
+        if self.heading_label is not None:
+            self.heading_label.setText(text)
 
 
 class MetricTile(QFrame):

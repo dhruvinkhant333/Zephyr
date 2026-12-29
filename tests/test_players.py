@@ -528,6 +528,9 @@ def test_players_page_and_window_integration(tmp_path):
     assert window.players_page.cache_table.rowCount() == 1
     assert window.players_page.warnings_table.rowCount() >= 1
     assert window.players_page.identity_banner.isHidden() is False
+    # Long offline-mode banner is hidden in Simple Mode and visible in Advanced Mode
+    assert window.players_page.auth_banner.isHidden() is True
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     assert window.players_page.auth_banner.isHidden() is False
     assert "whitelisted" in window.server_page.safety_kv._values["access_summary"].text()
     assert window.overview_page.players_tile.value_label.text() == "0 (Offline)"

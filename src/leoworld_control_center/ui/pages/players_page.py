@@ -1,10 +1,11 @@
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
 )
@@ -83,6 +84,9 @@ class PlayersPage(BasePage):
 
         self.online_badge = StatusBadge("Checking", "neutral")
         self.online_card = Card("ONLINE PLAYERS", accessory=self.online_badge)
+        self.online_card.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
         self.online_status_label = QLabel("Checking live player status...")
         self.online_status_label.setObjectName("muted")
         self.online_status_label.setWordWrap(True)
@@ -106,7 +110,12 @@ class PlayersPage(BasePage):
         self.page_layout.addWidget(self.online_card)
 
         self.wl_badge = StatusBadge("Checking", "neutral")
-        self.wl_card = Card("FRIENDS WHITELIST (whitelist.json)", accessory=self.wl_badge)
+        self.wl_card = Card("ALLOWED FRIENDS", accessory=self.wl_badge)
+        self.wl_card.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        self.wl_card.body_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.wl_card.body_layout.setSpacing(8)
         self.wl_empty_label = QLabel("No whitelist entries.")
         self.wl_empty_label.setObjectName("muted")
         self.wl_empty_label.setWordWrap(True)
@@ -212,37 +221,51 @@ class PlayersPage(BasePage):
         self.cache_table.setAccessibleName("Cached player profiles table")
         self.cache_table.setMinimumHeight(160)
         self.cache_card.body_layout.addWidget(self.cache_table)
-        self.page_layout.addWidget(self.cache_card, 1)
+        self.page_layout.addWidget(self.cache_card)
+        self.page_layout.addStretch(1)
 
         self.set_advanced_mode(False)
 
     def set_advanced_mode(self, enabled: bool) -> None:
-        self._advanced_mode = bool(enabled)
-        self.policy_card.setVisible(self._advanced_mode)
-        self.ops_card.setVisible(self._advanced_mode)
-        self.cache_card.setVisible(self._advanced_mode)
-        self.ops_tile.setVisible(self._advanced_mode)
-        self.cache_tile.setVisible(self._advanced_mode)
-        if self._advanced_mode:
+        adv = bool(enabled)
+        self._advanced_mode = adv
+        self.policy_card.setVisible(adv)
+        self.ops_card.setVisible(adv)
+        self.cache_card.setVisible(adv)
+        self.ops_tile.setVisible(adv)
+        self.cache_tile.setVisible(adv)
+
+        self.notice_banner.setVisible(adv)
+        self.auth_banner.setVisible(adv and self._has_auth_warning)
+        self.auth_banner.label.setWordWrap(adv)
+        self.identity_banner.label.setWordWrap(adv)
+        self.identity_banner.setVisible(self._has_identity_warnings)
+
+        if adv:
             self.notice_banner.set_message(
                 "Safe edits: adding or removing friends in whitelist.json always shows a diff preview, "
                 "requires confirmation, writes a .pre-change backup, and replaces the file atomically. "
                 "ops.json, usercache.json, and offline-utils-auth.json are never modified or read.",
                 "info",
             )
-            self.auth_banner.label.setWordWrap(True)
-            self.identity_banner.label.setWordWrap(True)
-            self.auth_banner.setVisible(self._has_auth_warning)
-            self.identity_banner.setVisible(self._has_identity_warnings)
-        else:
-            self.notice_banner.set_message(
-                "Safe edits: whitelist changes preview first, save a backup, and write atomically.",
-                "info",
+            self.wl_card.set_heading("FRIENDS WHITELIST (whitelist.json)")
+            self.whitelist_table.setHorizontalHeaderLabels(
+                ["Username", "Stored UUID", "Offline UUIDv3 Check"]
             )
-            self.auth_banner.label.setWordWrap(False)
-            self.identity_banner.label.setWordWrap(False)
-            self.auth_banner.setVisible(self._has_auth_warning)
-            self.identity_banner.setVisible(self._has_identity_warnings)
+            self.friend_username_edit.setPlaceholderText(
+                "Exact-case username (e.g. FriendOne)"
+            )
+        else:
+            self.wl_card.set_heading("ALLOWED FRIENDS")
+            self.whitelist_table.setHorizontalHeaderLabels(
+                ["Friend Username", "Stored UUID", "Offline UUIDv3 Check"]
+            )
+            self.friend_username_edit.setPlaceholderText(
+                "Friend's exact Minecraft username (case matters)"
+            )
+
+        self.whitelist_table.setColumnHidden(1, not adv)
+        self.whitelist_table.setColumnHidden(2, not adv)
 
     def _on_add_friend_clicked(self) -> None:
         name = self.friend_username_edit.text().strip()
@@ -263,13 +286,8 @@ class PlayersPage(BasePage):
         self._last_config = config
         if config.exists and config.online_mode is False:
             self._has_auth_warning = True
-            self.auth_banner.set_message(
-                OFFLINE_MODE_WARNING
-                if self._advanced_mode
-                else "Offline mode (online-mode=false): keep whitelist enabled for safety.",
-                "warning",
-            )
-            self.auth_banner.show()
+            self.auth_banner.set_message(OFFLINE_MODE_WARNING, "warning")
+            self.auth_banner.setVisible(self._advanced_mode)
             self.policy_kv.set_value(
                 "auth",
                 "Disabled (online-mode=false — unauthenticated usernames)",
@@ -322,7 +340,12 @@ class PlayersPage(BasePage):
         }
         badge_tone = tone_map.get(inv.data_state, "neutral")
         self.online_badge.set_state(inv.state_label, badge_tone)
-        self.online_status_label.setText(inv.data_source_note or inv.state_label)
+        if inv.data_state == PlayerDataState.CACHED_OFFLINE and not self._advanced_mode:
+            self.online_status_label.setText(
+                "Server is stopped. Start a session on Overview to see live players."
+            )
+        else:
+            self.online_status_label.setText(inv.data_source_note or inv.state_label)
 
         max_str = str(inv.max_players) if inv.max_players is not None else "?"
         if inv.data_state == PlayerDataState.CACHED_OFFLINE:
