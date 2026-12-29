@@ -102,7 +102,7 @@ class StoragePage(BasePage):
         )
 
         if status.usage_percent is not None:
-            pct = max(0, min(100, round(status.usage_percent)))
+            pct = max(0, min(100, int(round(status.usage_percent))))
             self.usage_bar.setValue(pct)
             self.usage_bar.setFormat(f"{status.usage_percent:.1f}% used")
             tone = "success"

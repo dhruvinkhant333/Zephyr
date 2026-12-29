@@ -1,8 +1,9 @@
 # Milestone Report: `v0.3` Implementation Review (Stages 1–5)
 
-- **Release Stage:** `v0.3.0` reconciled public release candidate (`main` merging `0d5db21`–`822f485` with `e0f9859`)
-- **Review Status:** **Prepared** (Stage 5 accepted; `MIT` `LICENSE` (`Copyright (c) 2026 LeoWorld`, preserving `Apache-2.0` on `0d5db21`–`822f485`), `LeoWorld` developer identity, and public homepage URLs integrated; pending owner push and tag authorization)
-- **Automated Test Verification:** `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q` → **131 passed** *(see post-reconciliation verification run)*; `.venv/bin/python -m compileall -q src tests` → exit `0`; `git diff --check` → exit `0`.
+- **Branch:** `feature/v0.3-secure-remote-platform`
+- **Base Commit:** `0ef1bf8` (`v0.2.0: Desktop experience and diagnostics`)
+- **Review Status:** **In Review** (uncommitted working tree; pending owner acceptance, license/public-hygiene decisions, and release commit)
+- **Automated Test Verification:** `QT_QPA_PLATFORM=offscreen .venv/bin/pytest -q` → **127 passed** (0 failures, 0 skipped); `.venv/bin/python -m compileall -q src tests` → exit `0`; `git diff --check` → exit `0`.
 
 ---
 
@@ -21,5 +22,5 @@
 ## Remaining Limitations & Release Gates
 
 1. **Live KDE Wayland Tray Interaction:** Headless Qt tests pass under `QT_QPA_PLATFORM=offscreen`; live Plasma `StatusNotifierItem` popup rendering has not been visually exercised.
-2. **License Transition Documented:** `v0.3.0` adopts the owner-approved `MIT` license (`Copyright (c) 2026 LeoWorld`) while preserving `Apache-2.0` on historical public snapshots `0d5db21`–`822f485`.
+2. **Pre-Release Public Hygiene & License Blocker:** Pending owner review of host-specific strings in committed/uncommitted history and resolution of `pyproject.toml` license metadata (`License: Undecided` vs `"MIT"`).
 3. **Host Infrastructure Gates Unexecuted:** Tailscale Serve TCP activation (`--tcp=25565`), `leoworld-backup` `:25565` live compatibility test, Tailnet Grants policy, and `white-list=true` enforcement remain intentionally disabled until explicit owner execution.

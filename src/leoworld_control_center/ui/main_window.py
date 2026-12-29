@@ -1,4 +1,7 @@
-from PySide6.QtCore import QTimer
+from pathlib import Path
+import time
+
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,18 +18,45 @@ from leoworld_control_center.core.backup_verify import (
     BackupVerificationService,
     read_path_available_bytes,
 )
+from leoworld_control_center.core.config_writer import (
+    apply_config_plan,
+    plan_laptop_host_play_preset,
+    plan_server_properties_edit,
+    plan_whitelist_add,
+    plan_whitelist_remove,
+)
+from leoworld_control_center.core.crossplay import detect_geyser_crossplay
+from leoworld_control_center.core.host_resources import (
+    classify_server_readiness,
+    evaluate_host_play_headroom,
+    read_host_memory,
+)
 from leoworld_control_center.core.logs import JournalLogClient
+from leoworld_control_center.core.managed_runner import ManagedServerRunner
+from leoworld_control_center.core.modrinth_addons import ModrinthAddonService
 from leoworld_control_center.core.network import NetworkService
 from leoworld_control_center.core.notifications import NotificationService
 from leoworld_control_center.core.performance_history import PerformanceHistoryService
 from leoworld_control_center.core.players import PlayerInventoryService
+from leoworld_control_center.core.playit_tunnel import (
+    PlayitTunnelService,
+    evaluate_tunnel_safety_gate,
+)
+from leoworld_control_center.core.profiles import ProfileManager
 from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
     DEFAULT_SERVER_DIR,
     ServerConfigInfo,
     read_server_config,
 )
+from leoworld_control_center.core.server_creator import ServerCreationService
+from leoworld_control_center.core.standalone_backup import StandaloneBackupService
 from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
+from leoworld_control_center.core.session_automation import (
+    BackupOnStopCoordinator,
+    EmptyServerTracker,
+    KeepAwakeGuard,
+)
 from leoworld_control_center.core.settings import SettingsManager
 from leoworld_control_center.core.storage import StorageService
 from leoworld_control_center.core.systemd import SystemdClient
@@ -36,6 +66,10 @@ from leoworld_control_center.models.backup_status import (
     BackupTimerStatus,
     BackupVerificationResult,
 )
+from leoworld_control_center.models.config_edits import (
+    ConfigWritePlan,
+    SafeServerTuning,
+)
 from leoworld_control_center.models.diagnostics import (
     NetworkStatus,
     RemoteAccessAssessment,
@@ -43,20 +77,38 @@ from leoworld_control_center.models.diagnostics import (
 )
 from leoworld_control_center.models.notifications import NotificationPreferences
 from leoworld_control_center.models.performance import (
+    HostMemoryStatus,
     OverloadIncident,
     OverloadSeverity,
     PerformanceSnapshot,
     PerformanceThresholds,
 )
-from leoworld_control_center.models.players import PlayerInventory
+from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
+from leoworld_control_center.models.profile import ServerProfile
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
     ServerProcessHealth,
+    ServerReadiness,
     ServerStatus,
 )
+from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.navigation import NAV_ITEMS, SidebarNav
+from leoworld_control_center.models.tunnel import StandaloneBackupResult, TunnelStatus
+from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
+from leoworld_control_center.ui.components.create_server_dialog import (
+    CreateServerDialog,
+)
+from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
+from leoworld_control_center.ui.navigation import (
+    NAV_ITEMS,
+    SIMPLE_NAV_KEYS,
+    SidebarNav,
+)
+
+HEAVY_REFRESH_INTERVAL_SEC = 90.0
+IDLE_REFRESH_MIN_SECONDS = 30
+HEAVY_SCAN_PAGES: frozenset[str] = frozenset({"backups", "storage", "restore"})
 from leoworld_control_center.ui.pages import (
     BackupsPage,
     ConsolePage,
@@ -78,24 +130,74 @@ class MainWindow(QMainWindow):
         self,
         settings_manager: SettingsManager | None = None,
         auto_start: bool = True,
+        server_dir: Path | None = None,
+        profile_manager: ProfileManager | None = None,
     ):
         super().__init__()
 
-        self.setWindowTitle("LeoWorld Control Center")
+        self.setWindowTitle("Host+Play Hub")
         self.resize(1140, 760)
         self.setMinimumSize(780, 560)
 
         self.settings_manager = settings_manager or SettingsManager(parent=self)
         self._settings: AppSettings = self.settings_manager.load()
 
-        self.systemd = SystemdClient(self)
-        self.logs = JournalLogClient(self)
-        self.backup_service = BackupService(parent=self)
+        if profile_manager is not None:
+            self.profile_manager = profile_manager
+        elif settings_manager is not None:
+            self.profile_manager = ProfileManager(
+                profiles_path=settings_manager.config_path.parent / "profiles.json",
+                parent=self,
+            )
+        else:
+            self.profile_manager = ProfileManager(parent=self)
+
+        active_profile = self.profile_manager.load()
+        if server_dir is not None:
+            active_profile = ServerProfile.from_mapping({
+                **active_profile.to_dict(),
+                "server_dir": str(Path(server_dir)),
+            })
+            self.profile_manager.add_profile(
+                active_profile, set_active=True, persist=False
+            )
+        self._active_profile: ServerProfile = active_profile
+        self._server_dir = Path(active_profile.server_dir)
+
+        managed_unit = (
+            active_profile.systemd_unit if active_profile.is_systemd_managed else ""
+        )
+        self.systemd = SystemdClient(
+            self,
+            server_unit=managed_unit,
+            backup_timer=active_profile.backup_timer,
+            backup_service=active_profile.backup_service,
+        )
+        self.managed_runner = ManagedServerRunner(self)
+        self.managed_runner.set_profile(active_profile)
+        self.logs = JournalLogClient(self, unit_name=managed_unit)
+        self.backup_service = BackupService(
+            backup_root=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
+            backup_service=active_profile.backup_service,
+            parent=self,
+        )
+        if not active_profile.backup_dir:
+            self.backup_service.set_context("", backup_service=active_profile.backup_service)
         self.backup_verifier = BackupVerificationService(parent=self)
-        self.storage_service = StorageService(parent=self)
-        self.network_service = NetworkService(parent=self)
+        self.storage_service = StorageService(
+            target_path=self._server_dir,
+            backup_dir=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
+            parent=self,
+        )
+        if not active_profile.backup_dir:
+            self.storage_service.set_paths(self._server_dir, "")
+        self.network_service = NetworkService(
+            parent=self, minecraft_port=active_profile.port
+        )
         self.server_diagnostics = ServerDiagnosticsService(self)
         self.player_service = PlayerInventoryService(
+            server_dir=self._server_dir,
+            unit_name=managed_unit,
             owner_username=self._settings.owner_minecraft_username,
             parent=self,
         )
@@ -110,11 +212,28 @@ class MainWindow(QMainWindow):
             icon=self._app_icon,
             parent=self,
         )
+        self.keep_awake_guard = KeepAwakeGuard(parent=self)
+        self.empty_tracker = EmptyServerTracker()
+        self.backup_on_stop = BackupOnStopCoordinator()
+        self.creation_service = ServerCreationService(parent=self)
+        self.addons_service = ModrinthAddonService(parent=self)
+        self.tunnel_service = PlayitTunnelService(
+            parent=self,
+            tunnels_root=(
+                settings_manager.config_path.parent / "tunnels"
+                if settings_manager is not None
+                else None
+            ),
+        )
+        self.tunnel_service.set_profile_id(active_profile.profile_id)
+        self.standalone_backup_service = StandaloneBackupService(parent=self)
 
         self._auto_start = auto_start
         self._operation_busy = False
         self._server_active: bool | None = None
         self._console_initialized = False
+        self._window_idle = False
+        self._last_heavy_refresh_mono: float = 0.0
         self._server_config = ServerConfigInfo(
             server_dir="", properties_path=""
         )
@@ -122,6 +241,8 @@ class MainWindow(QMainWindow):
         self._remote_access: RemoteAccessAssessment | None = None
         self._last_health: ServerProcessHealth | None = None
         self._last_server_status: ServerStatus | None = None
+        self._last_host_memory: HostMemoryStatus | None = None
+        self._current_page_key: str = "overview"
         self._last_backup_service: BackupServiceStatus | None = None
         self._last_backup_inventory: BackupInventory | None = None
         self._backup_available_bytes: int | None = None
@@ -183,6 +304,7 @@ class MainWindow(QMainWindow):
         self.systemd.status_received.connect(self.update_server)
         self.systemd.backup_timer_received.connect(self.update_backup)
         self.systemd.backup_service_received.connect(self.update_backup_service)
+        self.systemd.backup_triggered.connect(self._on_backup_triggered)
         self.systemd.operation_finished.connect(self.operation_finished)
         self.systemd.operation_result.connect(self._on_operation_result)
         self.systemd.operation_state_changed.connect(self.update_operation_state)
@@ -216,6 +338,20 @@ class MainWindow(QMainWindow):
         self.logs.follow_state_changed.connect(self._on_follow_state_changed)
         self.logs.error_occurred.connect(self._on_background_notice)
 
+        self.managed_runner.server_status_received.connect(self._on_managed_server_status)
+        self.managed_runner.operation_state_changed.connect(self._on_managed_operation_state)
+        self.managed_runner.operation_result_received.connect(self._on_managed_operation_result)
+        self.managed_runner.operation_finished.connect(self._on_managed_operation_finished)
+        self.managed_runner.history_loaded.connect(self._on_managed_history_loaded)
+        self.managed_runner.lines_received.connect(self._on_managed_lines_received)
+        self.managed_runner.error_occurred.connect(self._on_managed_error)
+
+        self.keep_awake_guard.status_changed.connect(self._on_keep_awake_status)
+        self.tunnel_service.status_changed.connect(self._on_tunnel_status_changed)
+        self.standalone_backup_service.backup_finished.connect(
+            self._on_standalone_backup_finished
+        )
+
     def _build_ui(self) -> None:
         central = QWidget()
         central.setObjectName("centralWidget")
@@ -225,6 +361,15 @@ class MainWindow(QMainWindow):
 
         self.sidebar = SidebarNav()
         self.sidebar.page_selected.connect(self.navigate_to)
+        self.sidebar.advanced_mode_toggled.connect(self._on_advanced_mode_toggled)
+        self.sidebar.profile_selected.connect(self._on_profile_selected)
+        self.sidebar.import_profile_requested.connect(self._on_import_profile_requested)
+        self.sidebar.create_profile_requested.connect(self._on_create_profile_requested)
+        self.sidebar.set_profiles(
+            self.profile_manager.profiles,
+            self._active_profile.profile_id,
+        )
+        self.profile_manager.profiles_changed.connect(self.sidebar.set_profiles)
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageHost")
@@ -264,6 +409,15 @@ class MainWindow(QMainWindow):
         self.overview_page.clear_alerts_requested.connect(
             self.notification_service.clear_history
         )
+        self.overview_page.join_address_copied.connect(
+            lambda addr: self.statusBar().showMessage(f"Copied join address: {addr}")
+        )
+        self.overview_page.backup_on_stop_toggled.connect(
+            self._on_backup_on_stop_toggled
+        )
+        self.overview_page.addons_requested.connect(self._on_addons_requested)
+        self.overview_page.start_tunnel_requested.connect(self._on_start_tunnel_requested)
+        self.overview_page.stop_tunnel_requested.connect(self._on_stop_tunnel_requested)
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -277,8 +431,11 @@ class MainWindow(QMainWindow):
         self.console_page.follow_toggled.connect(self._toggle_console_follow)
 
         self.players_page.refresh_requested.connect(self._refresh_players)
+        self.players_page.whitelist_add_requested.connect(self._on_whitelist_add)
+        self.players_page.whitelist_remove_requested.connect(self._on_whitelist_remove)
         self.backups_page.refresh_requested.connect(self._refresh_backups)
         self.backups_page.verify_requested.connect(self._verify_backups)
+        self.backups_page.backup_now_requested.connect(self._on_backup_now_requested)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
         self.storage_page.refresh_requested.connect(self.storage_service.refresh)
         self.network_page.refresh_requested.connect(self.network_service.refresh)
@@ -286,6 +443,24 @@ class MainWindow(QMainWindow):
         self.settings_page.load_settings(self._settings)
         self.settings_page.settings_submitted.connect(self._save_settings)
         self.settings_page.reset_requested.connect(self._reset_settings)
+        self.settings_page.tuning_apply_requested.connect(self._on_apply_tuning)
+        self.settings_page.laptop_preset_requested.connect(
+            self._on_apply_laptop_preset
+        )
+        self.settings_page.runtime_profile_updated.connect(
+            self._on_runtime_profile_updated
+        )
+        self.settings_page.set_active_profile(
+            self._active_profile, probe_java=self._auto_start
+        )
+        self.console_page.set_source_mode(
+            self._active_profile.is_process_managed,
+            (
+                self._active_profile.name
+                if self._active_profile.is_process_managed
+                else self._active_profile.systemd_unit
+            ),
+        )
 
         root.addWidget(self.sidebar)
         root.addWidget(self.stack, 1)
@@ -295,6 +470,15 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
         self._setup_shortcuts()
+        self.restore_page.update_preflight_context(
+            target_dir=self._server_dir,
+            unit_name=(
+                self._active_profile.systemd_unit
+                if self._active_profile.is_systemd_managed
+                else ""
+            ),
+            port=self._active_profile.port,
+        )
         self.navigate_to("overview")
 
     def _setup_shortcuts(self) -> None:
@@ -314,19 +498,426 @@ class MainWindow(QMainWindow):
             sc.activated.connect(lambda k=key: self.navigate_to(k))
             self._shortcuts.append(sc)
 
+    def _on_advanced_mode_toggled(self, enabled: bool) -> None:
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            "ui_mode": "advanced" if enabled else "simple",
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+
+    def _on_create_profile_requested(self) -> None:
+        if self.managed_runner.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                f"{self._active_profile.name} is currently running.\n\n"
+                "Stop the managed server before creating and switching to a new server.",
+            )
+            return
+        existing_ids = frozenset(p.profile_id for p in self.profile_manager.profiles)
+        dlg = CreateServerDialog(
+            self.creation_service,
+            existing_ids=existing_ids,
+            default_hardware_profile=self._settings.hardware_profile,
+            parent=self,
+        )
+        if dlg.exec() == dlg.DialogCode.Accepted and dlg.created_profile is not None:
+            new_profile = dlg.created_profile
+            if self.profile_manager.add_profile(new_profile, set_active=True):
+                self._apply_active_profile(new_profile)
+                self.statusBar().showMessage(f"Created server profile: {new_profile.name}")
+            else:
+                self.show_error("Unable to save profiles.json.")
+
+    def _on_addons_requested(self) -> None:
+        dlg = AddonsDialog(
+            self.addons_service,
+            self._server_dir,
+            mc_version=self._active_profile.minecraft_version,
+            advanced_mode=(self._settings.ui_mode == "advanced"),
+            parent=self,
+        )
+        dlg.addons_changed.connect(self.refresh_server_config)
+        dlg.exec()
+
+    def _on_import_profile_requested(self) -> None:
+        existing_ids = frozenset(p.profile_id for p in self.profile_manager.profiles)
+        dlg = ImportServerDialog(existing_ids=existing_ids, parent=self)
+        if dlg.exec() == dlg.DialogCode.Accepted and dlg.created_profile is not None:
+            new_profile = dlg.created_profile
+            if self.profile_manager.add_profile(new_profile, set_active=True):
+                self._apply_active_profile(new_profile)
+                self.statusBar().showMessage(f"Imported server profile: {new_profile.name}")
+            else:
+                self.show_error("Unable to save profiles.json.")
+
+    def _on_runtime_profile_updated(self, updated: ServerProfile) -> None:
+        if self.managed_runner.is_running:
+            self.settings_page.show_saved_feedback(
+                "Stop the running managed server before changing runtime settings.",
+                "warning",
+            )
+            return
+        if self.profile_manager.add_profile(updated, set_active=True):
+            self._active_profile = updated
+            self.managed_runner.set_profile(updated)
+            self.settings_page.show_saved_feedback(
+                "Runtime settings saved. Changes apply on next server start.",
+                "success",
+            )
+            self.statusBar().showMessage("Runtime settings saved.")
+        else:
+            self.settings_page.show_saved_feedback(
+                "Unable to save profiles.json.", "danger"
+            )
+
+    def _on_profile_selected(self, profile_id: str) -> None:
+        if profile_id == self._active_profile.profile_id:
+            return
+        if self.managed_runner.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                f"{self._active_profile.name} is currently running.\n\n"
+                "Stop the managed server before switching profiles so it is not orphaned.",
+            )
+            self.sidebar.set_profiles(
+                self.profile_manager.profiles, self._active_profile.profile_id
+            )
+            return
+        profile = self.profile_manager.get_profile(profile_id)
+        if profile is None:
+            return
+        self.profile_manager.set_active_profile(profile_id, persist=self._auto_start)
+        self._apply_active_profile(profile)
+        self.statusBar().showMessage(f"Switched active server: {profile.name}")
+
+    def _apply_active_profile(self, profile: ServerProfile) -> None:
+        """Cleanly stop in-flight checks, clear stale state, and rebind services to profile."""
+        self._active_profile = profile
+        self._server_dir = Path(profile.server_dir)
+        managed_unit = profile.systemd_unit if profile.is_systemd_managed else ""
+
+        self.logs.stop_follow()
+        self._console_initialized = False
+        self.console_page.clear_view()
+        self.console_page.set_source_mode(
+            profile.is_process_managed,
+            profile.name if profile.is_process_managed else profile.systemd_unit,
+        )
+        self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
+        self.managed_runner.set_profile(profile)
+        self.tunnel_service.set_profile_id(profile.profile_id)
+
+        self.keep_awake_guard.sync_state(enabled=False, session_active=False)
+        self.empty_tracker.reset()
+        self.backup_on_stop.cancel()
+
+        self.systemd.set_units(
+            server_unit=managed_unit,
+            backup_timer=profile.backup_timer,
+            backup_service=profile.backup_service,
+        )
+        self.logs.set_unit_name(managed_unit)
+        self.network_service.set_minecraft_port(profile.port)
+        self.backup_service.set_context(
+            profile.backup_dir, backup_service=profile.backup_service
+        )
+        self.storage_service.set_paths(self._server_dir, profile.backup_dir)
+        self.player_service.set_server_context(self._server_dir, managed_unit)
+
+        # Clear cached state from previous profile so zero data leaks across servers.
+        self._operation_busy = False
+        self._server_active = None
+        self._last_server_status = None
+        self._last_health = None
+        self._network_status = None
+        self._remote_access = None
+        self._last_backup_service = None
+        self._last_backup_inventory = None
+        self._backup_available_bytes = None
+        self._storage_available_bytes = None
+        self._last_storage_available = None
+        self._last_heavy_refresh_mono = 0.0
+
+        empty_status = ServerStatus(
+            unit_name=managed_unit or f"{profile.name} (standalone)",
+            active_state="unknown",
+            sub_state="read-only" if not profile.is_systemd_managed else "checking",
+        )
+        self.overview_page.update_server(empty_status)
+        self.overview_page.update_readiness(ServerReadiness.UNKNOWN)
+        self.overview_page.update_server_health(ServerProcessHealth())
+        self.overview_page.update_players(
+            PlayerInventory(
+                server_dir=str(self._server_dir),
+                directory_exists=self._server_dir.is_dir(),
+                data_state=PlayerDataState.UNAVAILABLE,
+                state_label="Checking",
+                data_source_note="Switching server profile...",
+            )
+        )
+        self.players_page.update_players(
+            PlayerInventory(
+                server_dir=str(self._server_dir),
+                directory_exists=self._server_dir.is_dir(),
+                data_state=PlayerDataState.UNAVAILABLE,
+                state_label="Checking",
+                data_source_note="Switching server profile...",
+            )
+        )
+        self.server_page.update_server(empty_status)
+        self.restore_page.update_preflight_context(
+            server_status=None,
+            network_status=None,
+            available_bytes=None,
+            dest_available_bytes=None,
+            target_dir=self._server_dir,
+            unit_name=managed_unit,
+            port=profile.port,
+        )
+        self.sidebar.set_profiles(
+            self.profile_manager.profiles, profile.profile_id
+        )
+        self._update_control_buttons()
+        self.refresh_server_config()
+        if self._auto_start:
+            self.refresh_all()
+
     def navigate_to(self, key: str) -> None:
         page = self._pages.get(key)
         if page is None:
             return
 
+        if (
+            self._settings.ui_mode != "advanced"
+            and key not in SIMPLE_NAV_KEYS
+        ):
+            label = dict((k, lbl) for k, lbl, _d in NAV_ITEMS).get(key, key)
+            self.statusBar().showMessage(
+                f"Enable Advanced Mode to open {label}."
+            )
+            return
+
+        self._current_page_key = key
         self.stack.setCurrentWidget(page)
         self.sidebar.set_current_page(key)
 
         if key == "console" and not self._console_initialized:
             self._console_initialized = True
             self._reload_console()
-            if self._settings.log_auto_follow:
+            if (
+                not self._active_profile.is_process_managed
+                and self._settings.log_auto_follow
+            ):
                 self.logs.start_follow(initial_lines=0)
+        elif key in HEAVY_SCAN_PAGES and getattr(self, "_auto_start", False):
+            self._refresh_heavy_scans()
+
+    def _on_keep_awake_status(self, status: KeepAwakeStatus) -> None:
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_keep_awake(status)
+
+    def _on_backup_triggered(self, success: bool, message: str) -> None:
+        if success:
+            self.statusBar().showMessage(message)
+            self.overview_page.set_operation_feedback(message, "success")
+        else:
+            self.overview_page.set_operation_feedback(message, "danger")
+
+    def _on_backup_on_stop_toggled(self, enabled: bool) -> None:
+        if enabled == self._settings.backup_on_stop_enabled:
+            return
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            "backup_on_stop_enabled": bool(enabled),
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+
+    def _sync_keep_awake(self) -> None:
+        if not hasattr(self, "keep_awake_guard"):
+            return
+        state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else ""
+        )
+        session_active = state in {"active", "activating", "reloading"}
+        status = self.keep_awake_guard.sync_state(
+            enabled=self._settings.keep_awake_during_session,
+            session_active=session_active,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_keep_awake(status)
+
+    def _on_tunnel_status_changed(self, status: TunnelStatus) -> None:
+        if hasattr(self, "overview_page"):
+            allowed, reason = evaluate_tunnel_safety_gate(self._server_config)
+            self.overview_page.update_tunnel_status(
+                status, allowed=allowed, block_reason=reason
+            )
+
+    def _on_start_tunnel_requested(self) -> None:
+        self.tunnel_service.start_tunnel(
+            self._active_profile.profile_id,
+            server_config=self._server_config,
+        )
+
+    def _on_stop_tunnel_requested(self) -> None:
+        self.tunnel_service.stop_tunnel()
+
+    def _on_standalone_backup_finished(self, result: StandaloneBackupResult) -> None:
+        if result.success:
+            self.statusBar().showMessage(result.message)
+            self.overview_page.set_operation_feedback(result.message, "success")
+            if self._auto_start:
+                self._refresh_heavy_scans()
+        else:
+            self.overview_page.set_operation_feedback(result.message, "warning")
+            self.statusBar().showMessage(result.message)
+
+    def _can_backup_now(self) -> tuple[bool, str]:
+        if self._server_active is True:
+            return False, "Stop the server before creating a backup snapshot."
+        if self._network_status is not None and self._network_status.server_listening is True:
+            return False, f"Port {self._active_profile.port} is still listening."
+        if self._active_profile.is_systemd_managed:
+            if not self._active_profile.backup_service:
+                return False, "No backup service unit configured for this profile."
+            return True, f"Run {self._active_profile.backup_service} now."
+        if self.standalone_backup_service.is_running:
+            return False, "A backup snapshot is currently running."
+        return True, "Create a non-destructive reflink copy of this server folder."
+
+    def _update_backup_now_button(self) -> None:
+        if hasattr(self, "backups_page"):
+            enabled, reason = self._can_backup_now()
+            self.backups_page.set_backup_now_enabled(enabled, reason)
+
+    def _on_backup_now_requested(self) -> None:
+        allowed, reason = self._can_backup_now()
+        if not allowed:
+            self.show_error(reason)
+            return
+        label = (
+            self._active_profile.backup_service
+            if self._active_profile.is_systemd_managed
+            else "a timestamped backup snapshot"
+        )
+        answer = QMessageBox.question(
+            self,
+            "Confirm Backup Now",
+            f"Create {label} for {self._active_profile.name}?\n\n"
+            "Existing snapshots will never be overwritten.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self._active_profile.is_systemd_managed:
+            self.systemd.trigger_backup()
+        else:
+            port_listening = (
+                self._network_status.server_listening
+                if self._network_status is not None
+                else None
+            )
+            self.standalone_backup_service.trigger_backup(
+                self._active_profile,
+                server_running=(self._server_active is True),
+                port_listening=port_listening,
+            )
+
+    def _maybe_trigger_backup_on_stop(self) -> None:
+        if not hasattr(self, "backup_on_stop"):
+            return
+        active_state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else "unknown"
+        )
+        port_listening = (
+            self._network_status.server_listening
+            if self._network_status is not None
+            else None
+        )
+        if self.backup_on_stop.should_trigger(
+            enabled=self._settings.backup_on_stop_enabled,
+            server_active_state=active_state,
+            port_listening=port_listening,
+        ):
+            if self._active_profile.is_process_managed:
+                self.standalone_backup_service.trigger_backup(
+                    self._active_profile,
+                    server_running=False,
+                    port_listening=port_listening,
+                )
+            elif hasattr(self.systemd, "trigger_backup"):
+                self.systemd.trigger_backup()
+
+    def _evaluate_empty_server(self) -> None:
+        if not hasattr(self, "empty_tracker"):
+            return
+        countdown = self.empty_tracker.update(
+            server_active=self._server_active is True,
+            slp_available=(
+                self._last_health.slp_available
+                if self._last_health is not None
+                else None
+            ),
+            players_online=(
+                self._last_health.players_online
+                if self._last_health is not None
+                else None
+            ),
+            threshold_minutes=self._settings.auto_stop_empty_minutes,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_empty_countdown(countdown)
+        if countdown.expired and not self._operation_busy:
+            if hasattr(self, "notification_service"):
+                self.notification_service.mark_intentional_server_action("stop")
+                self.notification_service.set_intentional_operation_pending(True)
+            if self._settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+                self.backup_on_stop.arm()
+            if self._active_profile.is_process_managed:
+                if not self.managed_runner.control_server("stop"):
+                    if hasattr(self, "notification_service"):
+                        self.notification_service.set_intentional_operation_pending(False)
+                    if hasattr(self, "backup_on_stop"):
+                        self.backup_on_stop.cancel()
+            elif not self.systemd.control_server("stop"):
+                if hasattr(self, "notification_service"):
+                    self.notification_service.set_intentional_operation_pending(False)
+                if hasattr(self, "backup_on_stop"):
+                    self.backup_on_stop.cancel()
+
+    def _desired_refresh_interval_ms(self) -> int:
+        base = self._settings.refresh_interval_seconds
+        if self._window_idle:
+            return max(IDLE_REFRESH_MIN_SECONDS, base) * 1000
+        return base * 1000
+
+    def _set_idle_mode(self, idle: bool) -> None:
+        new_idle = bool(idle)
+        if new_idle == self._window_idle:
+            return
+        self._window_idle = new_idle
+        if hasattr(self, "refresh_timer"):
+            self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
+        if not new_idle and getattr(self, "_auto_start", False):
+            self.refresh()
+
+    def changeEvent(self, event) -> None:
+        if event is not None and event.type() in (
+            QEvent.Type.WindowStateChange,
+            QEvent.Type.ActivationChange,
+        ):
+            if self.isVisible():
+                self._set_idle_mode(self.isMinimized() or not self.isActiveWindow())
+        super().changeEvent(event)
 
     def activate_from_external(self) -> None:
         """Raise and focus the existing window when launched again."""
@@ -337,16 +928,70 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def refresh(self) -> None:
-        self.systemd.refresh_server()
+        profile = getattr(self, "_active_profile", None)
+        if profile is not None and profile.is_process_managed:
+            self.managed_runner.emit_status()
+        else:
+            self.systemd.refresh_server()
         self.systemd.refresh_backup_timer()
         if hasattr(self.systemd, "refresh_backup_service"):
             self.systemd.refresh_backup_service()
+        if getattr(self, "_auto_start", False):
+            self._refresh_host_memory()
+            if not self._window_idle and (
+                time.monotonic() - self._last_heavy_refresh_mono
+                >= HEAVY_REFRESH_INTERVAL_SEC
+            ):
+                self._refresh_heavy_scans()
 
         if not self._operation_busy:
             self.statusBar().showMessage("Refreshing system information...")
 
+    def _refresh_heavy_scans(self) -> None:
+        self._last_heavy_refresh_mono = time.monotonic()
+        if hasattr(self, "backup_service"):
+            self.backup_service.refresh_inventory()
+        if hasattr(self, "storage_service"):
+            self.storage_service.refresh()
+
+    def _refresh_host_memory(self) -> None:
+        self.update_host_memory(read_host_memory())
+
+    def update_host_memory(self, memory: HostMemoryStatus) -> None:
+        self._last_host_memory = memory
+        headroom = evaluate_host_play_headroom(
+            memory,
+            min_available_bytes=self._settings.host_ram_warn_gib * 1024 ** 3,
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.update_host_memory(memory, headroom)
+
+    def _refresh_readiness(self) -> None:
+        if not hasattr(self, "overview_page"):
+            return
+        port_listening = (
+            self._network_status.server_listening
+            if self._network_status is not None
+            else None
+        )
+        readiness = classify_server_readiness(
+            self._last_server_status,
+            self._last_health,
+            port_listening=port_listening,
+        )
+        self.overview_page.update_readiness(readiness)
+
     def refresh_server_config(self) -> None:
-        self.update_server_config(read_server_config())
+        cfg = read_server_config(self._server_dir)
+        self.update_server_config(cfg)
+        if hasattr(self, "overview_page"):
+            try:
+                j_port = int(cfg.server_port or 25565)
+            except ValueError:
+                j_port = 25565
+            self.overview_page.update_crossplay(
+                detect_geyser_crossplay(self._server_dir, java_port=j_port)
+            )
 
     def _refresh_server_and_config(self) -> None:
         self.refresh()
@@ -356,8 +1001,7 @@ class MainWindow(QMainWindow):
         self.refresh()
         self.refresh_server_config()
         self._refresh_players()
-        self.backup_service.refresh_inventory()
-        self.storage_service.refresh()
+        self._refresh_heavy_scans()
         self.network_service.refresh()
 
     def _refresh_players(self) -> None:
@@ -391,13 +1035,48 @@ class MainWindow(QMainWindow):
             self._refresh_backups()
 
     def _reload_console(self) -> None:
+        if self._active_profile.is_process_managed:
+            self.managed_runner.reload_history()
+            return
         self.logs.fetch_history(self._settings.log_history_lines)
 
     def _toggle_console_follow(self, enabled: bool) -> None:
+        if self._active_profile.is_process_managed:
+            return
         if enabled:
             self.logs.start_follow(initial_lines=0)
         else:
             self.logs.stop_follow()
+
+    def _on_managed_server_status(self, status: ServerStatus) -> None:
+        if self._active_profile.is_process_managed:
+            self._apply_server_status(status)
+
+    def _on_managed_operation_state(self, state: str, message: str) -> None:
+        if self._active_profile.is_process_managed:
+            self.update_operation_state(state, message)
+
+    def _on_managed_operation_result(self, result: OperationResult) -> None:
+        if self._active_profile.is_process_managed:
+            self._on_operation_result(result)
+
+    def _on_managed_operation_finished(
+        self, action: str, success: bool, message: str
+    ) -> None:
+        if self._active_profile.is_process_managed:
+            self.operation_finished(action, success, message)
+
+    def _on_managed_history_loaded(self, lines: list[str]) -> None:
+        if self._active_profile.is_process_managed:
+            self.console_page.set_history(lines)
+
+    def _on_managed_lines_received(self, lines: list[str]) -> None:
+        if self._active_profile.is_process_managed:
+            self.console_page.append_lines(lines)
+
+    def _on_managed_error(self, message: str) -> None:
+        if self._active_profile.is_process_managed:
+            self.show_error(message)
 
     def _on_log_history_loaded(self, lines: list[str]) -> None:
         self.console_page.set_history(lines)
@@ -419,13 +1098,40 @@ class MainWindow(QMainWindow):
         self.console_page.set_follow_active(active)
 
     def update_server(self, data: dict[str, str]) -> None:
-        status = ServerStatus.from_properties(data)
+        if self._active_profile.is_process_managed:
+            return
+        self._apply_server_status(ServerStatus.from_properties(data))
+
+    def _apply_server_status(self, status: ServerStatus) -> None:
         self._last_server_status = status
         self.overview_page.update_server(status)
         self.server_page.update_server(status)
+        self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
 
         self._server_active = status.is_active
         self._update_control_buttons()
+        self._sync_keep_awake()
+        if status.is_active and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        else:
+            armed_before = (
+                hasattr(self, "backup_on_stop")
+                and self.backup_on_stop.is_armed
+                and self._settings.backup_on_stop_enabled
+            )
+            self._maybe_trigger_backup_on_stop()
+            # If still armed after entering inactive, immediately refresh network
+            # (bypassing idle throttle) so port 25565 free is verified promptly.
+            if (
+                armed_before
+                and status.active_state == "inactive"
+                and self.backup_on_stop.is_armed
+                and hasattr(self, "network_service")
+            ):
+                self.network_service.refresh()
 
         try:
             port = int(self._server_config.server_port or 25565)
@@ -450,6 +1156,11 @@ class MainWindow(QMainWindow):
         self._last_health = health
         self.overview_page.update_server_health(health)
         self.server_page.update_server_health(health)
+        self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
+        self._evaluate_empty_server()
         if (
             hasattr(self, "performance_service")
             and self._last_server_status is not None
@@ -524,7 +1235,7 @@ class MainWindow(QMainWindow):
         self.backups_page.update_inventory(inventory)
         self.restore_page.update_inventory(inventory)
         dest_available = (
-            read_path_available_bytes(DEFAULT_SERVER_DIR)
+            read_path_available_bytes(self._server_dir)
             if self._auto_start
             else None
         )
@@ -563,7 +1274,7 @@ class MainWindow(QMainWindow):
         self.overview_page.update_storage(storage)
         self.storage_page.update_storage(storage)
         dest_available = (
-            read_path_available_bytes(DEFAULT_SERVER_DIR)
+            read_path_available_bytes(self._server_dir)
             if self._auto_start
             else None
         )
@@ -584,6 +1295,11 @@ class MainWindow(QMainWindow):
         self.overview_page.update_network(network, assessment)
         self.network_page.update_network(network, assessment)
         self.restore_page.update_preflight_context(network_status=network)
+        self._refresh_readiness()
+        if hasattr(self, "tunnel_service"):
+            self._on_tunnel_status_changed(self.tunnel_service.status)
+        self._update_backup_now_button()
+        self._maybe_trigger_backup_on_stop()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
 
@@ -593,6 +1309,8 @@ class MainWindow(QMainWindow):
         self.server_page.update_server_config(config)
         self.players_page.update_server_config(config)
         self.network_page.update_server_config(config)
+        if hasattr(self, "settings_page"):
+            self.settings_page.update_server_config(config)
         if self._network_status is not None:
             assessment = assess_remote_access(self._network_status, config)
             self._remote_access = assessment
@@ -600,15 +1318,173 @@ class MainWindow(QMainWindow):
             if hasattr(self, "notification_service"):
                 self.notification_service.evaluate_remote_access(assessment)
 
+    def _confirm_config_plan(self, title: str, plan: ConfigWritePlan) -> bool:
+        if not plan.has_changes:
+            msg = plan.summary
+            if plan.warnings:
+                msg += "\n\n" + "\n".join(f"• {w}" for w in plan.warnings)
+            QMessageBox.information(self, title, msg)
+            return False
+
+        parts = [plan.summary, "", "Planned changes:", plan.diff_text]
+        if plan.warnings:
+            parts.extend(["", "Warnings:"])
+            parts.extend(f"• {w}" for w in plan.warnings)
+        parts.extend(
+            [
+                "",
+                "A .pre-change backup will be saved before replacing the file atomically.",
+            ]
+        )
+        answer = QMessageBox.question(
+            self,
+            title,
+            "\n".join(parts),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def _on_whitelist_add(self, username: str) -> None:
+        try:
+            plan = plan_whitelist_add(
+                self._server_dir,
+                username,
+                online_mode=(
+                    self._server_config.online_mode
+                    if self._server_config.exists
+                    else None
+                ),
+            )
+        except ValueError as exc:
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Whitelist Addition", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.players_page.friend_username_edit.clear()
+            msg = result.message
+            if (
+                self._active_profile.is_process_managed
+                and self.managed_runner.is_running
+                and self.managed_runner.send_whitelist_reload()
+            ):
+                msg = "Whitelist saved and reloaded live."
+            self.statusBar().showMessage(msg)
+            self._refresh_players()
+        else:
+            self.show_error(result.message)
+
+    def _on_whitelist_remove(self, username: str) -> None:
+        try:
+            plan = plan_whitelist_remove(self._server_dir, username)
+        except ValueError as exc:
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Whitelist Removal", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            msg = result.message
+            if (
+                self._active_profile.is_process_managed
+                and self.managed_runner.is_running
+                and self.managed_runner.send_whitelist_reload()
+            ):
+                msg = "Whitelist saved and reloaded live."
+            self.statusBar().showMessage(msg)
+            self._refresh_players()
+        else:
+            self.show_error(result.message)
+
+    def _on_apply_tuning(self, tuning: SafeServerTuning) -> None:
+        try:
+            plan = plan_server_properties_edit(
+                self._server_dir,
+                tuning,
+                hardware_profile=self._settings.hardware_profile,
+            )
+        except ValueError as exc:
+            self.settings_page.show_saved_feedback(str(exc), "danger")
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan("Confirm Server Tuning Changes", plan):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.settings_page.show_saved_feedback(result.message, "success")
+            self.statusBar().showMessage(result.message)
+            self.refresh_server_config()
+        else:
+            self.settings_page.show_saved_feedback(result.message, "danger")
+            self.show_error(result.message)
+
+    def _on_apply_laptop_preset(self) -> None:
+        try:
+            plan = plan_laptop_host_play_preset(
+                self._server_dir,
+                hardware_profile=self._settings.hardware_profile,
+            )
+        except ValueError as exc:
+            self.settings_page.show_saved_feedback(str(exc), "danger")
+            self.show_error(str(exc))
+            return
+
+        if not self._confirm_config_plan(
+            "Apply Laptop Host+Play Preset (5-8 Players)", plan
+        ):
+            return
+
+        result = apply_config_plan(self._server_dir, plan)
+        if result.success:
+            self.settings_page.show_saved_feedback(result.message, "success")
+            self.statusBar().showMessage(result.message)
+            self.refresh_server_config()
+        else:
+            self.settings_page.show_saved_feedback(result.message, "danger")
+            self.show_error(result.message)
+
     def control(self, action: str) -> None:
+        is_managed = self._active_profile.is_process_managed
+        target_name = self._active_profile.name if is_managed else "LeoWorld"
+        start_message = (
+            f"Start {target_name} directly with Zephyr?"
+            if is_managed
+            else "Start the existing LeoWorld systemd service?"
+        )
+        if action == "start":
+            mem = self._last_host_memory
+            if mem is None and getattr(self, "_auto_start", False):
+                mem = read_host_memory()
+                self.update_host_memory(mem)
+            if mem is not None:
+                headroom = evaluate_host_play_headroom(
+                    mem,
+                    min_available_bytes=self._settings.host_ram_warn_gib * 1024 ** 3,
+                )
+                if headroom.sufficient is False:
+                    start_message = (
+                        f"{start_message}\n\n"
+                        f"WARNING: {headroom.warning}\n"
+                        "Consider closing heavy apps or browsers before starting so "
+                        "hosting and playing together does not stutter or run out of memory."
+                    )
+
         messages = {
-            "start": "Start the existing LeoWorld systemd service?",
+            "start": start_message,
             "stop": (
-                "Stop LeoWorld gracefully?\n\n"
+                f"Stop {target_name} gracefully?\n\n"
                 "This disconnects any connected players."
             ),
             "restart": (
-                "Restart LeoWorld?\n\n"
+                f"Restart {target_name}?\n\n"
                 "Connected players will be disconnected."
             ),
         }
@@ -631,13 +1507,24 @@ class MainWindow(QMainWindow):
             self.notification_service.mark_intentional_server_action(action)
             if action in {"stop", "restart"}:
                 self.notification_service.set_intentional_operation_pending(True)
-        if not self.systemd.control_server(action) and hasattr(
-            self, "notification_service"
-        ):
-            self.notification_service.set_intentional_operation_pending(False)
+        if action == "stop" and self._settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.arm()
+        elif action in {"start", "restart"} and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+
+        runner = self.managed_runner if is_managed else self.systemd
+        if not runner.control_server(action):
+            if hasattr(self, "notification_service"):
+                self.notification_service.set_intentional_operation_pending(False)
+            if action == "stop" and hasattr(self, "backup_on_stop"):
+                self.backup_on_stop.cancel()
 
     def _update_control_buttons(self) -> None:
-        enabled = not self._operation_busy
+        profile_ready = hasattr(self, "_active_profile") and (
+            self._active_profile.is_systemd_managed
+            or self._active_profile.is_process_managed
+        )
+        enabled = (not self._operation_busy) and profile_ready
         active = self._server_active is True
 
         can_start = enabled and not active
@@ -675,6 +1562,14 @@ class MainWindow(QMainWindow):
     def operation_finished(self, action: str, success: bool, message: str) -> None:
         if success:
             self.statusBar().showMessage(message)
+            if (
+                action == "stop"
+                and self._settings.backup_on_stop_enabled
+                and hasattr(self, "backup_on_stop")
+                and self.backup_on_stop.is_armed
+                and hasattr(self, "network_service")
+            ):
+                self.network_service.refresh()
         else:
             self.show_error(message or f"Server {action} failed.")
 
@@ -691,6 +1586,15 @@ class MainWindow(QMainWindow):
             )
 
     def _reset_settings(self) -> None:
+        answer = QMessageBox.question(
+            self,
+            "Confirm Reset to Defaults",
+            "Reset all local application preferences to their default values?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
         defaults = self.settings_manager.reset()
         self.settings_page.load_settings(defaults)
         self._apply_settings(defaults)
@@ -699,13 +1603,46 @@ class MainWindow(QMainWindow):
         )
         self.statusBar().showMessage("Preferences reset to defaults.")
 
+    def _apply_navigation_mode(self, is_advanced: bool) -> None:
+        if hasattr(self, "sidebar"):
+            self.sidebar.set_advanced_mode(is_advanced)
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "players_page"):
+            self.players_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "backups_page"):
+            self.backups_page.set_advanced_mode(is_advanced)
+        if hasattr(self, "settings_page"):
+            self.settings_page.set_advanced_mode(is_advanced)
+        if not is_advanced and self._current_page_key not in SIMPLE_NAV_KEYS:
+            self.navigate_to("overview")
+
     def _apply_settings(self, settings: AppSettings) -> None:
         self._settings = settings
         self.setStyleSheet(build_stylesheet(settings.theme))
-        if hasattr(self, "refresh_timer"):
-            self.refresh_timer.setInterval(
-                settings.refresh_interval_seconds * 1000
+        self._apply_navigation_mode(settings.ui_mode == "advanced")
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_hardware_profile(
+                settings.hardware_profile,
+                settings.host_ram_warn_gib,
             )
+            self.overview_page.set_backup_on_stop_checked(
+                settings.backup_on_stop_enabled
+            )
+            if self._last_host_memory is not None:
+                headroom = evaluate_host_play_headroom(
+                    self._last_host_memory,
+                    min_available_bytes=settings.host_ram_warn_gib * 1024 ** 3,
+                )
+                self.overview_page.update_host_memory(
+                    self._last_host_memory, headroom
+                )
+        if not settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        self._sync_keep_awake()
+        self._evaluate_empty_server()
+        if hasattr(self, "refresh_timer"):
+            self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
         if hasattr(self, "console_page"):
             self.console_page.apply_preferences(
                 settings.log_history_lines,
@@ -772,6 +1709,23 @@ class MainWindow(QMainWindow):
             False,
         )
 
+        managed_running = (
+            hasattr(self, "managed_runner") and self.managed_runner.is_running
+        )
+        if managed_running:
+            answer = QMessageBox.question(
+                self,
+                "Stop Running Managed Server?",
+                f"{self._active_profile.name} is running directly under Zephyr.\n\n"
+                "Closing Zephyr will gracefully stop the server and disconnect players. "
+                "Stop the server and exit?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+
         if (
             self.systemd.operation_pending
             or self.systemd.has_running_processes
@@ -788,8 +1742,14 @@ class MainWindow(QMainWindow):
             return
 
         self.refresh_timer.stop()
-        if getattr(self, "_auto_start", False) and hasattr(self, "performance_service"):
-            self.performance_service.save()
+        if hasattr(self, "managed_runner"):
+            self.managed_runner.cleanup()
+        if hasattr(self, "performance_service"):
+            self.performance_service.cleanup(
+                persist=getattr(self, "_auto_start", False)
+            )
+        if hasattr(self.systemd, "cleanup"):
+            self.systemd.cleanup()
         if hasattr(self, "logs"):
             self.logs.cleanup()
         if hasattr(self, "server_diagnostics"):
@@ -804,10 +1764,20 @@ class MainWindow(QMainWindow):
             self.storage_service.cleanup()
         if hasattr(self, "network_service"):
             self.network_service.cleanup()
+        if hasattr(self, "keep_awake_guard"):
+            self.keep_awake_guard.cleanup()
+        if hasattr(self, "creation_service"):
+            self.creation_service.cleanup()
+        if hasattr(self, "addons_service"):
+            self.addons_service.cleanup()
+        if hasattr(self, "tunnel_service"):
+            self.tunnel_service.cleanup()
+        if hasattr(self, "standalone_backup_service"):
+            self.standalone_backup_service.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()
 
     def show_error(self, message: str) -> None:
         self.statusBar().showMessage("An operation needs attention.")
-        QMessageBox.warning(self, "LeoWorld Control Center", message)
+        QMessageBox.warning(self, "Zephyr", message)

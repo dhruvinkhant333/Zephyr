@@ -351,7 +351,7 @@ def assess_remote_access(
         headline = "Unable to verify complete remote-access posture"
         reasons: list[str] = []
         if network.server_listening is None:
-            reasons.append("local port 25565 listener check failed")
+            reasons.append(f"local port {mc_port} listener check failed")
         if incomplete_ts:
             reasons.append("Tailscale status command failed or timed out")
         if incomplete_serve:
@@ -407,7 +407,7 @@ def assess_remote_access(
             severity = "warning"
             headline = "Serve configured, but Minecraft is not listening"
             explanation = (
-                f"Tailscale Serve forwards to 127.0.0.1:{mc_port}, but leoworld-26.4.service is not listening on port {mc_port}."
+                f"Tailscale Serve forwards to 127.0.0.1:{mc_port}, but the server is not listening on port {mc_port}."
             )
         else:
             state = RemoteAccessState.PRIVATE_TAILNET_CONFIGURED

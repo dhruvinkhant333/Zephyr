@@ -9,6 +9,17 @@ class OperationOutcome(StrEnum):
     UNCERTAIN_TIMEOUT = "uncertain_timeout"
 
 
+class ServerReadiness(StrEnum):
+    """Explicit player-facing readiness state for the Minecraft server."""
+
+    STOPPED = "stopped"
+    STARTING_LOADING_WORLD = "starting_loading_world"
+    READY_FOR_PLAYERS = "ready_for_players"
+    STOPPING = "stopping"
+    FAILED = "failed"
+    UNKNOWN = "unknown"
+
+
 def parse_systemd_uint(raw: str | None) -> int | None:
     """Parse a systemd unsigned integer property, ignoring unset sentinel values."""
     if not raw:

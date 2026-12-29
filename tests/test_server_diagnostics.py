@@ -1,4 +1,5 @@
 import json
+import struct
 
 from leoworld_control_center.core.server_diagnostics import (
     ServerDiagnosticsService,

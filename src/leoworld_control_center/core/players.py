@@ -1,14 +1,18 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import stat
 import uuid
-from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal
 
-from leoworld_control_center.core.process import AsyncCommandRunner, CommandResult
+from leoworld_control_center.core.process import (
+    AsyncCommandRunner,
+    CommandResult,
+    redact_sensitive_text,
+)
 from leoworld_control_center.core.server_config import (
     DEFAULT_SERVER_DIR,
     ServerConfigInfo,
@@ -52,7 +56,7 @@ _CHAT_PREFIX_RE = re.compile(r"\]:\s*<[^>]+>")
 def compute_offline_uuid(username: str) -> str:
     """Compute Minecraft's case-sensitive offline UUIDv3 for `username`."""
     digest = bytearray(
-        hashlib.md5(f"OfflinePlayer:{username}".encode()).digest()
+        hashlib.md5(f"OfflinePlayer:{username}".encode("utf-8")).digest()
     )
     digest[6] = (digest[6] & 0x0F) | 0x30
     digest[8] = (digest[8] & 0x3F) | 0x80
@@ -216,13 +220,10 @@ def parse_sanitized_journal_sessions(
         if not line:
             continue
 
-        # Never parse chat messages or authentication command lines.
-        lower_line = line.lower()
+        # Never parse chat messages or lines containing credentials/auth commands.
         if (
             _CHAT_PREFIX_RE.search(line)
-            or "/login" in lower_line
-            or "/register" in lower_line
-            or "password" in lower_line
+            or redact_sensitive_text(line, include_auth_filenames=True) != line
         ):
             continue
 
@@ -703,6 +704,12 @@ class PlayerInventoryService(QObject):
     def server_dir(self) -> Path:
         return self._server_dir
 
+    def set_server_context(self, server_dir: str | Path, unit_name: str = "") -> None:
+        self._runner.terminate_all()
+        self._in_flight = False
+        self._server_dir = Path(server_dir)
+        self._unit_name = (unit_name or "").strip()
+
     @property
     def has_running_processes(self) -> bool:
         return self._runner.has_running_processes
@@ -861,7 +868,7 @@ class PlayerInventoryService(QObject):
             )
             self.inventory_received.emit(inventory)
 
-        if server_active is not True:
+        if server_active is not True or not self._unit_name:
             emit_result((), None)
             return True
 

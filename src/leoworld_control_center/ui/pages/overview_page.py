@@ -1,8 +1,10 @@
 import platform
 import sys
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -13,6 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.host_resources import (
+    DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES,
+    evaluate_host_play_headroom,
+)
 from leoworld_control_center.core.process import format_bytes
 from leoworld_control_center.core.remote_access import assess_remote_access
 from leoworld_control_center.core.server_config import (
@@ -24,23 +30,34 @@ from leoworld_control_center.models.backup_status import (
     BackupServiceStatus,
     BackupTimerStatus,
 )
+from leoworld_control_center.models.notifications import AlertEvent
 from leoworld_control_center.models.diagnostics import (
     NetworkStatus,
     RemoteAccessAssessment,
     RemoteAccessState,
     StorageStatus,
 )
-from leoworld_control_center.models.notifications import AlertEvent
 from leoworld_control_center.models.performance import (
+    HostMemoryStatus,
+    HostPlayHeadroomStatus,
     OverloadSeverity,
     PerformanceSnapshot,
 )
 from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
 from leoworld_control_center.models.server_status import (
     ServerProcessHealth,
+    ServerReadiness,
     ServerStatus,
     format_duration_seconds,
 )
+from leoworld_control_center.models.session import (
+    CrossplayStatus,
+    EmptyServerCountdown,
+    KeepAwakeState,
+    KeepAwakeStatus,
+)
+from leoworld_control_center.models.settings import HARDWARE_PROFILE_LABELS
+from leoworld_control_center.models.tunnel import TunnelState, TunnelStatus
 from leoworld_control_center.ui.components import (
     Card,
     InfoBanner,
@@ -48,6 +65,7 @@ from leoworld_control_center.ui.components import (
     MetricTile,
     StatusBadge,
 )
+from leoworld_control_center.ui.components.invite_dialog import InviteFriendsDialog
 from leoworld_control_center.ui.pages.base import BasePage
 from leoworld_control_center.ui.pages.helpers import (
     configure_readonly_table,
@@ -55,19 +73,48 @@ from leoworld_control_center.ui.pages.helpers import (
 )
 
 
+READINESS_DISPLAY: dict[ServerReadiness, tuple[str, str]] = {
+    ServerReadiness.STOPPED: ("Stopped", "neutral"),
+    ServerReadiness.STARTING_LOADING_WORLD: ("Loading World...", "warning"),
+    ServerReadiness.READY_FOR_PLAYERS: ("Ready for Players", "success"),
+    ServerReadiness.STOPPING: ("Stopping...", "warning"),
+    ServerReadiness.FAILED: ("Failed", "danger"),
+    ServerReadiness.UNKNOWN: ("Unknown", "neutral"),
+}
+
+
 class OverviewPage(BasePage):
-    """Unified dashboard summarizing server, backups, storage, and network."""
+    """Host+Play Session Hub summarizing server readiness, host RAM, join address, and health."""
 
     refresh_requested = Signal()
     control_requested = Signal(str)
     clear_alerts_requested = Signal()
+    join_address_copied = Signal(str)
+    backup_on_stop_toggled = Signal(bool)
+    addons_requested = Signal()
+    start_tunnel_requested = Signal()
+    stop_tunnel_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
             "Overview",
-            "Live status across the existing LeoWorld server and host infrastructure.",
+            "Host+Play Session Hub for server readiness, free RAM, join address, and host health.",
             parent,
         )
+
+        self._join_address = "127.0.0.1:25565"
+        self._join_mode = "Local-Only"
+        self._server_port = "25565"
+        self._remote_access: RemoteAccessAssessment | None = None
+        self._host_ram_warn_bytes = DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES
+        self._online_mode: bool | None = None
+        self._whitelist_enabled: bool | None = None
+        self._crossplay = CrossplayStatus()
+        self._tunnel_status = TunnelStatus(state=TunnelState.NOT_INSTALLED)
+        self._tunnel_allowed = True
+        self._tunnel_block_reason = ""
+        self._active_invite_dialog: InviteFriendsDialog | None = None
+        self._advanced_mode = False
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh dashboard")
@@ -77,18 +124,122 @@ class OverviewPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        self.server_badge = StatusBadge("Checking", "neutral")
-        self.server_card = Card("MINECRAFT SERVER", accessory=self.server_badge)
+        self.server_badge = StatusBadge("Unknown", "neutral")
+        self.server_card = Card("PLAY SESSION HUB", accessory=self.server_badge)
 
-        self.server_state_label = QLabel("Checking service...")
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+        self.server_state_label = QLabel("Unknown")
         self.server_state_label.setObjectName("metric")
-        self.server_card.body_layout.addWidget(self.server_state_label)
+        top_row.addWidget(self.server_state_label)
+        top_row.addStretch()
+
+        self.hardware_preset_badge = StatusBadge(
+            HARDWARE_PROFILE_LABELS["laptop_host_play"], "info"
+        )
+        self.hardware_preset_badge.setAccessibleName("Active hardware preset")
+        self.hardware_preset_badge.setAccessibleDescription(
+            "Currently selected Host+Play hardware profile preset."
+        )
+        top_row.addWidget(self.hardware_preset_badge)
+
+        self.host_ram_badge = StatusBadge("RAM Checking", "neutral")
+        self.host_ram_badge.setAccessibleName("Host RAM headroom status")
+        self.host_ram_badge.setAccessibleDescription(
+            "Indicates whether free host RAM provides sufficient headroom for hosting and playing."
+        )
+        top_row.addWidget(self.host_ram_badge)
+        self.server_card.body_layout.addLayout(top_row)
+
+        join_row = QHBoxLayout()
+        join_row.setSpacing(10)
+        join_title = QLabel("Join Address:")
+        join_title.setObjectName("muted")
+        self.join_address_label = QLabel(self._join_address)
+        self.join_address_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.join_mode_badge = StatusBadge("Local-Only", "neutral")
+        self.join_mode_badge.setAccessibleName("Join address visibility mode")
+        self.join_mode_badge.setAccessibleDescription(
+            "Indicates whether the join address is local-only or exposed privately via Tailscale Serve."
+        )
+        self.copy_join_button = QPushButton("Copy Join Address")
+        self.copy_join_button.setAccessibleName("Copy join address")
+        self.copy_join_button.setAccessibleDescription(
+            "Copy the verified Tailscale join address when configured, or 127.0.0.1 loopback address otherwise."
+        )
+        self.copy_join_button.clicked.connect(self._copy_join_address)
+
+        self.invite_friends_button = QPushButton("Invite Friends")
+        self.invite_friends_button.setAccessibleName("Invite friends guide")
+        self.invite_friends_button.setAccessibleDescription(
+            "Open cross-platform friend invite steps, safety warnings, and crossplay notes."
+        )
+        self.invite_friends_button.clicked.connect(self.open_invite_dialog)
+
+        self.addons_button = QPushButton("Boosters && Add-ons")
+        self.addons_button.setAccessibleName("Open curated add-ons")
+        self.addons_button.setAccessibleDescription(
+            "Open curated Modrinth essentials for performance, crossplay, and offline safety."
+        )
+        self.addons_button.clicked.connect(self.addons_requested.emit)
+
+        self.crossplay_badge = StatusBadge("Crossplay", "info")
+        self.crossplay_badge.setAccessibleName("GeyserMC crossplay status")
+        self.crossplay_badge.setAccessibleDescription(
+            "Indicates whether GeyserMC crossplay JAR was detected in mods or plugins."
+        )
+        self.crossplay_badge.hide()
+
+        self.tunnel_active_badge = StatusBadge("Tunnel Active", "success")
+        self.tunnel_active_badge.setAccessibleName("Built-in playit tunnel status")
+        self.tunnel_active_badge.setAccessibleDescription(
+            "Indicates when a playit.gg tunnel is connected for friends."
+        )
+        self.tunnel_active_badge.hide()
+
+        join_row.addWidget(join_title)
+        join_row.addWidget(self.join_address_label)
+        join_row.addWidget(self.join_mode_badge)
+        join_row.addWidget(self.tunnel_active_badge)
+        join_row.addWidget(self.crossplay_badge)
+        join_row.addStretch()
+        join_row.addWidget(self.copy_join_button)
+        join_row.addWidget(self.addons_button)
+        join_row.addWidget(self.invite_friends_button)
+        self.server_card.body_layout.addLayout(join_row)
+
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(10)
+        self.keep_awake_badge = StatusBadge("Keep-Awake: Idle", "neutral")
+        self.keep_awake_badge.setAccessibleName("Host keep-awake status")
+        self.keep_awake_badge.setAccessibleDescription(
+            "Shows whether systemd-inhibit is blocking sleep during the active session."
+        )
+        self.auto_stop_badge = StatusBadge("Auto-Stop: Off", "neutral")
+        self.auto_stop_badge.setAccessibleName("Auto-stop on empty countdown")
+        self.auto_stop_badge.setAccessibleDescription(
+            "Shows remaining countdown before stopping an SLP-verified empty server."
+        )
+        self.backup_on_stop_check = QCheckBox("Backup on Stop")
+        self.backup_on_stop_check.setAccessibleName("Backup on stop toggle")
+        self.backup_on_stop_check.setAccessibleDescription(
+            "Automatically trigger leoworld-backup.service once after the server stops and port 25565 is free."
+        )
+        self.backup_on_stop_check.toggled.connect(self.backup_on_stop_toggled.emit)
+
+        auto_row.addWidget(self.keep_awake_badge)
+        auto_row.addWidget(self.auto_stop_badge)
+        auto_row.addWidget(self.backup_on_stop_check)
+        auto_row.addStretch()
+        self.server_card.body_layout.addLayout(auto_row)
 
         self.server_kv = KeyValueGrid()
         self.server_kv.add_row("unit", "Systemd Unit", "leoworld-26.4.service")
         self.server_kv.add_row("pid", "Process ID")
         self.server_kv.add_row("started", "Started")
-        self.server_kv.add_row("endpoint", "Local Bind", "Checking...")
+        self.server_kv.add_row("endpoint", "Local Bind", "127.0.0.1:25565 (max 5 players)")
         self.server_kv.add_row("auth", "Player Auth (online-mode)", "Checking...")
         self.server_kv.add_row("load", "Load & Overload Status", "Checking...")
         self.server_card.body_layout.addWidget(self.server_kv)
@@ -99,10 +250,12 @@ class OverviewPage(BasePage):
         self.memory_tile = MetricTile("MEMORY", "—")
         self.cpu_tile = MetricTile("CPU / THREADS", "—")
         self.players_tile = MetricTile("PLAYERS", "—")
+        self.host_ram_tile = MetricTile("HOST FREE RAM", "—", "Checking /proc/meminfo")
         health_strip.addWidget(self.uptime_tile, 0, 0)
         health_strip.addWidget(self.memory_tile, 0, 1)
         health_strip.addWidget(self.cpu_tile, 0, 2)
         health_strip.addWidget(self.players_tile, 0, 3)
+        health_strip.addWidget(self.host_ram_tile, 0, 4)
         self.server_card.body_layout.addLayout(health_strip)
 
         self.auth_banner = InfoBanner("", "warning")
@@ -115,13 +268,13 @@ class OverviewPage(BasePage):
 
         controls = QHBoxLayout()
         controls.setSpacing(10)
-        self.start_button = QPushButton("Start")
+        self.start_button = QPushButton("Start Session")
         self.start_button.setAccessibleName("Start Minecraft server")
         self.start_button.setAccessibleDescription(
-            "Prompt for confirmation and start the managed Minecraft server service."
+            "Check host RAM headroom, prompt for confirmation, and start the managed Minecraft server service."
         )
         self.start_button.setProperty("variant", "primary")
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = QPushButton("Stop Session")
         self.stop_button.setAccessibleName("Stop Minecraft server")
         self.stop_button.setAccessibleDescription(
             "Prompt for confirmation and stop the managed Minecraft server service."
@@ -144,7 +297,8 @@ class OverviewPage(BasePage):
         self.server_card.body_layout.addLayout(controls)
         self.page_layout.addWidget(self.server_card)
 
-        grid = QGridLayout()
+        self._summary_grid = QGridLayout()
+        grid = self._summary_grid
         grid.setSpacing(16)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
@@ -181,8 +335,8 @@ class OverviewPage(BasePage):
 
         self.app_card = Card("APPLICATION & ENVIRONMENT")
         self.app_kv = KeyValueGrid()
-        self.app_kv.add_row("version", "LeoWorld CC", f"v{__version__}")
-        self.app_kv.add_row("minecraft", "Server Runtime", "Checking...")
+        self.app_kv.add_row("version", "Zephyr", f"v{__version__}")
+        self.app_kv.add_row("minecraft", "Server Runtime", "Fabric 26.4 · Loader 0.20.1 · OpenJDK 25")
         self.app_kv.add_row(
             "platform",
             "Host Platform",
@@ -234,14 +388,16 @@ class OverviewPage(BasePage):
         self.alerts_card.hide()
         self.page_layout.addWidget(self.alerts_card)
 
-        notice = QLabel(
+        self._footer_notice = QLabel(
             "Read-only monitoring is active. Refreshing the dashboard never edits "
             "server configuration, world files, or backup data."
         )
-        notice.setObjectName("muted")
-        notice.setWordWrap(True)
-        self.page_layout.addWidget(notice)
+        self._footer_notice.setObjectName("muted")
+        self._footer_notice.setWordWrap(True)
+        self.page_layout.addWidget(self._footer_notice)
         self.page_layout.addStretch()
+
+        self.set_advanced_mode(False)
 
     @staticmethod
     def _qt_version() -> str:
@@ -249,16 +405,233 @@ class OverviewPage(BasePage):
 
         return qVersion()
 
+    def set_advanced_mode(self, enabled: bool) -> None:
+        adv = bool(enabled)
+        self._advanced_mode = adv
+        if hasattr(self, "addons_button"):
+            self.addons_button.setText(
+                "Modrinth Essentials" if adv else "Boosters && Add-ons"
+            )
+        self.app_card.setVisible(adv)
+        self._footer_notice.setVisible(adv)
+        for key in ("unit", "pid", "endpoint"):
+            self.server_kv.set_row_visible(key, adv)
+        self.storage_kv.set_row_visible("filesystem", adv)
+        self.network_kv.set_row_visible("listener", adv)
+        self.network_kv.set_row_visible("ts_ip", adv)
+
+        # Avoid bottom-right empty hole in Simple Mode by spanning Network card across both columns.
+        self._summary_grid.removeWidget(self.network_card)
+        self._summary_grid.removeWidget(self.app_card)
+        if adv:
+            self._summary_grid.addWidget(self.network_card, 1, 0, 1, 1)
+            self._summary_grid.addWidget(self.app_card, 1, 1, 1, 1)
+        else:
+            self._summary_grid.addWidget(self.network_card, 1, 0, 1, 2)
+
+        # Plain gamer wording in Simple Mode; original technical labels in Advanced Mode.
+        self.server_kv.set_label("auth", "Player Auth (online-mode)" if adv else "Login Check")
+        self.server_kv.set_label("load", "Load & Overload Status" if adv else "Server Health")
+        self.backup_kv.set_label("timer", "Timer State" if adv else "Auto Backup")
+        self.backup_kv.set_label("next", "Next Execution" if adv else "Next Backup")
+        self.backup_kv.set_label("last", "Last Service Run" if adv else "Last Backup")
+        self.backup_kv.set_label("inventory", "Snapshots" if adv else "Saved Copies")
+        self.network_kv.set_label(
+            "reachability", "Remote Tailscale Access" if adv else "Friends Access"
+        )
+        if self._online_mode is False:
+            self.auth_banner.setVisible(adv)
+            self.server_kv.set_value(
+                "auth",
+                "Disabled (online-mode=false — no Mojang/Microsoft verification)"
+                if adv
+                else "Offline mode (use Friends-Only list)",
+            )
+        else:
+            self.auth_banner.hide()
+
+    def build_invite_dialog(self) -> InviteFriendsDialog:
+        dialog = InviteFriendsDialog(
+            join_address=self._join_address,
+            join_mode=self._join_mode,
+            online_mode=self._online_mode,
+            whitelist_enabled=self._whitelist_enabled,
+            crossplay=self._crossplay,
+            tunnel_status=self._tunnel_status,
+            tunnel_allowed=self._tunnel_allowed,
+            tunnel_block_reason=self._tunnel_block_reason,
+            simple_mode=not self._advanced_mode,
+            parent=self,
+        )
+        dialog.address_copied.connect(self.join_address_copied.emit)
+        dialog.start_tunnel_requested.connect(self.start_tunnel_requested.emit)
+        dialog.stop_tunnel_requested.connect(self.stop_tunnel_requested.emit)
+        return dialog
+
+    def open_invite_dialog(self) -> None:
+        dialog = self.build_invite_dialog()
+        self._active_invite_dialog = dialog
+        try:
+            dialog.exec()
+        finally:
+            self._active_invite_dialog = None
+
+    def update_tunnel_status(
+        self,
+        status: TunnelStatus,
+        *,
+        allowed: bool = True,
+        block_reason: str = "",
+    ) -> None:
+        self._tunnel_status = status
+        self._tunnel_allowed = allowed
+        self._tunnel_block_reason = block_reason
+        self.tunnel_active_badge.setVisible(
+            status.state == TunnelState.CONNECTED and bool(status.public_address)
+        )
+        self._refresh_join_address()
+        if self._active_invite_dialog is not None:
+            self._active_invite_dialog.update_tunnel_status(
+                status, allowed=allowed, block_reason=block_reason
+            )
+
+    def update_crossplay(self, status: CrossplayStatus) -> None:
+        self._crossplay = status
+        if status.geyser_detected:
+            self.crossplay_badge.set_state(
+                f"Java TCP {status.java_port} + Bedrock UDP {status.bedrock_udp_port}",
+                "info",
+            )
+            self.crossplay_badge.setToolTip(status.note)
+            self.crossplay_badge.show()
+        else:
+            self.crossplay_badge.hide()
+
+    def update_keep_awake(self, status: KeepAwakeStatus) -> None:
+        labels = {
+            KeepAwakeState.ACTIVE: ("Keep-Awake: Active", "success"),
+            KeepAwakeState.INACTIVE: ("Keep-Awake: Idle", "neutral"),
+            KeepAwakeState.UNAVAILABLE: ("Keep-Awake: Unavailable", "warning"),
+            KeepAwakeState.ERROR: ("Keep-Awake: Error", "danger"),
+        }
+        text, tone = labels.get(status.state, ("Keep-Awake: Idle", "neutral"))
+        self.keep_awake_badge.set_state(text, tone)
+        if status.detail:
+            self.keep_awake_badge.setToolTip(status.detail)
+
+    def update_empty_countdown(self, countdown: EmptyServerCountdown) -> None:
+        if countdown.threshold_minutes == 0:
+            self.auto_stop_badge.set_state("Auto-Stop: Off", "neutral")
+        elif countdown.active and countdown.remaining_seconds is not None:
+            mins, secs = divmod(max(0, countdown.remaining_seconds), 60)
+            tone = "warning" if mins < 5 else "info"
+            self.auto_stop_badge.set_state(f"Auto-Stop: {mins}m {secs:02d}s", tone)
+        else:
+            self.auto_stop_badge.set_state(
+                f"Auto-Stop: {countdown.threshold_minutes}m ({countdown.reason or 'Waiting'})",
+                "neutral",
+            )
+
+    def set_backup_on_stop_checked(self, enabled: bool) -> None:
+        self.backup_on_stop_check.blockSignals(True)
+        try:
+            self.backup_on_stop_check.setChecked(bool(enabled))
+        finally:
+            self.backup_on_stop_check.blockSignals(False)
+
+    def _copy_join_address(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self._join_address)
+        self.join_address_copied.emit(self._join_address)
+
+    def _refresh_join_address(self) -> None:
+        if (
+            self._tunnel_status.state == TunnelState.CONNECTED
+            and self._tunnel_status.public_address
+        ):
+            self._join_address = self._tunnel_status.public_address
+            self._join_mode = "Public Tunnel (playit.gg)"
+            self.join_mode_badge.set_state("Public Tunnel (playit.gg)", "success")
+        elif (
+            self._remote_access is not None
+            and self._remote_access.state
+            == RemoteAccessState.PRIVATE_TAILNET_CONFIGURED
+            and self._remote_access.tailnet_endpoint
+        ):
+            self._join_address = self._remote_access.tailnet_endpoint
+            self._join_mode = "Private Tailnet"
+            self.join_mode_badge.set_state("Private Tailnet", "success")
+        else:
+            self._join_address = f"127.0.0.1:{self._server_port}"
+            self._join_mode = "Local-Only"
+            self.join_mode_badge.set_state("Local-Only", "neutral")
+        self.join_address_label.setText(self._join_address)
+
+    def set_hardware_profile(self, profile: str, host_ram_warn_gib: int = 4) -> None:
+        label = HARDWARE_PROFILE_LABELS.get(
+            profile, HARDWARE_PROFILE_LABELS["laptop_host_play"]
+        )
+        tone = "info" if profile == "laptop_host_play" else "neutral"
+        self.hardware_preset_badge.set_state(label, tone)
+        self._host_ram_warn_bytes = max(1, int(host_ram_warn_gib)) * 1024 ** 3
+
+    def update_readiness(self, readiness: ServerReadiness) -> None:
+        label, tone = READINESS_DISPLAY.get(readiness, ("Unknown", "neutral"))
+        self.server_state_label.setText(label)
+        self.server_badge.set_state(label, tone)
+
+    def update_host_memory(
+        self,
+        memory: HostMemoryStatus,
+        headroom: HostPlayHeadroomStatus | None = None,
+    ) -> None:
+        resolved = headroom or evaluate_host_play_headroom(
+            memory, min_available_bytes=self._host_ram_warn_bytes
+        )
+        if not memory.is_available:
+            self.host_ram_tile.set_value("Unavailable", memory.error or "No /proc/meminfo")
+            self.host_ram_badge.set_state("RAM Unknown", "neutral")
+            return
+
+        avail_gib = memory.available_gib or 0.0
+        total_gib = memory.total_gib or 0.0
+        self.host_ram_tile.set_value(f"{avail_gib:.2f} / {total_gib:.2f} GiB")
+
+        if resolved.sufficient is False:
+            self.host_ram_badge.set_state(
+                f"Low RAM ({avail_gib:.1f} GiB free)", "danger"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Close heavy apps before start",
+            )
+        elif (
+            memory.available_bytes is not None
+            and memory.available_bytes < resolved.min_available_bytes + 2 * 1024 ** 3
+        ):
+            self.host_ram_badge.set_state(
+                f"Moderate RAM ({avail_gib:.1f} GiB free)", "warning"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Near Host+Play threshold",
+            )
+        else:
+            self.host_ram_badge.set_state(
+                f"RAM OK ({avail_gib:.1f} GiB free)", "success"
+            )
+            self.host_ram_tile.set_value(
+                f"{avail_gib:.2f} / {total_gib:.2f} GiB",
+                "Good Host+Play headroom",
+            )
+
     def update_server(self, status: ServerStatus) -> None:
-        self.server_state_label.setText(
-            f"{status.active_state.upper()}  ·  {status.sub_state}"
-        )
-        self.server_badge.set_state(
-            status.active_state.upper(),
-            systemd_tone(status.active_state),
-        )
         self.server_kv.set_value("unit", status.unit_name)
         self.server_kv.set_value("pid", status.display_pid)
+        self.server_kv.set_label(
+            "started", "Started" if status.is_active else "Last Started"
+        )
         self.server_kv.set_value("started", status.display_started)
         if status.memory_current_bytes is not None:
             self.memory_tile.set_value(format_bytes(status.memory_current_bytes))
@@ -301,16 +674,6 @@ class OverviewPage(BasePage):
             self.players_tile.set_value("Unavailable", health.slp_note or "Offline")
         else:
             self.players_tile.set_value("Unavailable", health.slp_note or "")
-
-        runtime_parts = []
-        if health.slp_version:
-            runtime_parts.append(f"Minecraft {health.slp_version}")
-        if health.is_java and health.process_name:
-            runtime_parts.append(f"Java {health.process_name}")
-        self.app_kv.set_value(
-            "minecraft",
-            " · ".join(runtime_parts) if runtime_parts else "Unavailable",
-        )
 
     def update_players(self, inv: PlayerInventory) -> None:
         if inv.data_state == PlayerDataState.CACHED_OFFLINE:
@@ -374,25 +737,33 @@ class OverviewPage(BasePage):
             self.server_kv.set_value("load", snapshot.overall_summary)
 
     def update_server_config(self, config: ServerConfigInfo) -> None:
+        self._online_mode = config.online_mode if config.exists else None
+        self._whitelist_enabled = config.whitelist if config.exists else None
         if not config.exists:
-            self.server_kv.set_value("endpoint", "Unavailable")
             self.server_kv.set_value("auth", "Unavailable (server.properties not found)")
             self.auth_banner.hide()
             return
 
         ip = config.server_ip or "0.0.0.0"
+        self._server_port = config.server_port or "25565"
+        self._refresh_join_address()
         max_p = f"max {config.max_players} players" if config.max_players else "default limits"
-        self.server_kv.set_value("endpoint", f"{ip}:{config.server_port} ({max_p})")
+        self.server_kv.set_value("endpoint", f"{ip}:{self._server_port} ({max_p})")
 
         if config.online_mode is False:
             self.server_kv.set_value(
                 "auth",
-                "Disabled (online-mode=false — no Mojang/Microsoft verification)",
+                "Disabled (online-mode=false — no Mojang/Microsoft verification)"
+                if self._advanced_mode
+                else "Offline mode (use Friends-Only list)",
             )
             self.auth_banner.set_message(OFFLINE_MODE_WARNING, "warning")
-            self.auth_banner.show()
+            self.auth_banner.setVisible(self._advanced_mode)
         elif config.online_mode is True:
-            self.server_kv.set_value("auth", "Enabled (online-mode=true)")
+            self.server_kv.set_value(
+                "auth",
+                "Enabled (online-mode=true)" if self._advanced_mode else "Online (Mojang verified)",
+            )
             self.auth_banner.hide()
         else:
             self.server_kv.set_value("auth", "Unknown")
@@ -477,6 +848,8 @@ class OverviewPage(BasePage):
         assessment: RemoteAccessAssessment | None = None,
     ) -> None:
         resolved = assessment or assess_remote_access(net)
+        self._remote_access = resolved
+        self._refresh_join_address()
 
         short_badges = {
             RemoteAccessState.LOCAL_ONLY: "Local-Only",

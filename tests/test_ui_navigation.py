@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 from PySide6.QtCore import Qt
@@ -5,6 +6,7 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.players import compute_offline_uuid
 from leoworld_control_center.core.settings import SettingsManager
 from leoworld_control_center.models.backup_status import (
     BackupEntry,
@@ -12,10 +14,16 @@ from leoworld_control_center.models.backup_status import (
     BackupInventory,
     BackupRunRecord,
 )
-from leoworld_control_center.models.diagnostics import NetworkStatus, StorageStatus
+from leoworld_control_center.models.diagnostics import (
+    NetworkStatus,
+    StorageStatus,
+    TailscaleServeEndpoint,
+    TailscaleServeStatus,
+)
+from leoworld_control_center.models.performance import HostMemoryStatus
 from leoworld_control_center.models.server_status import ServerProcessHealth
 from leoworld_control_center.ui.main_window import MainWindow
-from leoworld_control_center.ui.navigation import NAV_ITEMS
+from leoworld_control_center.ui.navigation import NAV_ITEMS, SIMPLE_NAV_KEYS
 
 
 def test_main_window_navigation_all_pages(tmp_path, monkeypatch):
@@ -29,12 +37,30 @@ def test_main_window_navigation_all_pages(tmp_path, monkeypatch):
 
     assert window.stack.count() == len(NAV_ITEMS)
 
+    # Simple Mode is default: only 4 focused tabs are visible
+    assert window.sidebar.is_advanced_mode is False
+    visible_simple = {
+        key for key, _lbl, _desc in NAV_ITEMS if not window.sidebar.button_for(key).isHidden()
+    }
+    assert visible_simple == SIMPLE_NAV_KEYS
+
+    # Switching Advanced Mode ON reveals all 10 diagnostic/power-user tabs
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    assert window.sidebar.is_advanced_mode is True
     for key, _label, _desc in NAV_ITEMS:
         btn = window.sidebar.button_for(key)
         assert btn is not None
+        assert btn.isHidden() is False
         btn.click()
         assert btn.isChecked() is True
         assert window.stack.currentWidget() is window._pages[key]
+
+    # Switching back to Simple Mode while on an advanced-only page returns to Overview
+    window.navigate_to("server")
+    assert window.stack.currentWidget() is window.server_page
+    window.sidebar.advanced_mode_toggle.setChecked(False)
+    assert window.stack.currentWidget() is window.overview_page
+    assert window.sidebar.button_for("server").isHidden() is True
 
     window.close()
 
@@ -226,8 +252,12 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
         assert btn.accessibleName().strip()
         assert btn.accessibleDescription().strip()
 
-    # 2. Alt+1..Alt+0 shortcuts map to all pages and Ctrl+R / F5 map to refresh_all
+    # 2. Alt+1..Alt+0 shortcuts safely gated in Simple Mode, full access in Advanced Mode
     shortcut_seqs = {sc.key().toString(QKeySequence.SequenceFormat.PortableText): sc for sc in window._shortcuts}
+    shortcut_seqs["Alt+2"].activated.emit()  # Server is advanced-only
+    assert window.stack.currentWidget() is window.overview_page
+
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     for idx, (key, _label, _desc) in enumerate(NAV_ITEMS, start=1):
         seq = f"Alt+{idx}" if idx <= 9 else "Alt+0"
         assert seq in shortcut_seqs
@@ -244,7 +274,7 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
     monkeypatch.setattr(window.player_service, "refresh", lambda *a, **kw: refresh_calls.append("players"))
     monkeypatch.setattr(
         "leoworld_control_center.ui.main_window.read_server_config",
-        lambda: window._server_config,
+        lambda *a, **kw: window._server_config,
     )
     assert "Ctrl+R" in shortcut_seqs
     assert "F5" in shortcut_seqs
@@ -306,9 +336,513 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
         window.settings_page.notify_low_disk_check,
         window.settings_page.notify_exposure_check,
         window.settings_page.notify_overload_check,
+        window.sidebar.advanced_mode_toggle,
+        window.overview_page.copy_join_button,
+        window.overview_page.hardware_preset_badge,
+        window.overview_page.host_ram_badge,
+        window.players_page.friend_username_edit,
+        window.players_page.add_friend_button,
+        window.players_page.remove_friend_button,
+        window.settings_page.ui_mode_combo,
+        window.settings_page.hardware_profile_combo,
+        window.settings_page.host_ram_warn_combo,
+        window.settings_page.tuning_max_players_spin,
+        window.settings_page.tuning_view_dist_spin,
+        window.settings_page.tuning_sim_dist_spin,
+        window.settings_page.tuning_difficulty_combo,
+        window.settings_page.tuning_whitelist_check,
+        window.settings_page.tuning_enforce_wl_check,
+        window.settings_page.apply_laptop_preset_button,
+        window.settings_page.apply_tuning_button,
+        window.overview_page.invite_friends_button,
+        window.overview_page.backup_on_stop_check,
+        window.overview_page.keep_awake_badge,
+        window.overview_page.auto_stop_badge,
+        window.settings_page.keep_awake_check,
+        window.settings_page.auto_stop_empty_combo,
+        window.settings_page.backup_on_stop_check,
     ]
     for w in widgets:
         assert w.accessibleName().strip(), f"Missing accessibleName on {w!r}"
         assert w.accessibleDescription().strip(), f"Missing accessibleDescription on {w!r}"
+
+    window.close()
+
+
+def test_simple_vs_advanced_visibility_mnemonic_and_invite_dialog(tmp_path):
+    _app = QApplication.instance() or QApplication([])
+    server_dir = tmp_path / "server"
+    (server_dir / "mods").mkdir(parents=True)
+    (server_dir / "mods" / "Geyser-Fabric-26.4.jar").write_bytes(b"")
+    (server_dir / "server.properties").write_text(
+        "server-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\nwhite-list=false\n",
+        encoding="utf-8",
+    )
+
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+        server_dir=server_dir,
+    )
+    window.refresh_server_config()
+
+    # Mnemonic escaping displays literal '&'
+    assert window.settings_page.apply_tuning_button.text() == "Preview && Apply Tuning"
+
+    # Simple Mode hides deep diagnostic cards/rows
+    assert window.overview_page.app_card.isHidden() is True
+    assert window.overview_page.server_kv._values["unit"].isHidden() is True
+    assert window.overview_page.server_kv._values["pid"].isHidden() is True
+    assert window.overview_page.storage_kv._values["filesystem"].isHidden() is True
+    assert window.overview_page.network_kv._values["listener"].isHidden() is True
+    assert window.players_page.policy_card.isHidden() is True
+    assert window.players_page.ops_card.isHidden() is True
+    assert window.players_page.cache_card.isHidden() is True
+    assert window.settings_page.perf_card.isHidden() is True
+    assert window.settings_page.diag_card.isHidden() is True
+
+    # Advanced Mode reveals all of them unchanged
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    assert window.overview_page.app_card.isHidden() is False
+    assert window.overview_page.server_kv._values["unit"].isHidden() is False
+    assert window.overview_page.storage_kv._values["filesystem"].isHidden() is False
+    assert window.overview_page.network_kv._values["listener"].isHidden() is False
+    assert window.players_page.policy_card.isHidden() is False
+    assert window.players_page.ops_card.isHidden() is False
+    assert window.players_page.cache_card.isHidden() is False
+    assert window.settings_page.perf_card.isHidden() is False
+    assert window.settings_page.diag_card.isHidden() is False
+
+    # Crossplay badge visible + Invite Friends dialog shows danger banner & GeyserMC card
+    assert window.overview_page.crossplay_badge.isHidden() is False
+    dlg = window.overview_page.build_invite_dialog()
+    assert dlg.safety_warning_banner.isHidden() is False
+    assert dlg.crossplay_card.isHidden() is False
+    assert dlg.mode_badge.text() == "Local-Only"
+    dlg.close()
+
+    window.close()
+
+
+def test_tiered_and_idle_throttled_polling(tmp_path, monkeypatch):
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    window._auto_start = True
+
+    heavy_calls = []
+    fast_calls = []
+    clock = [100.0]
+    monkeypatch.setattr("leoworld_control_center.ui.main_window.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(window.systemd, "refresh_server", lambda: fast_calls.append("server"))
+    monkeypatch.setattr(window.systemd, "refresh_backup_timer", lambda: fast_calls.append("timer"))
+    monkeypatch.setattr(window.systemd, "refresh_backup_service", lambda: fast_calls.append("bsvc"))
+    monkeypatch.setattr(window, "_refresh_host_memory", lambda: fast_calls.append("ram"))
+    monkeypatch.setattr(window.backup_service, "refresh_inventory", lambda: heavy_calls.append("backup"))
+    monkeypatch.setattr(window.storage_service, "refresh", lambda: heavy_calls.append("storage"))
+
+    # First refresh runs heavy scans (0 -> 100s >= 90s)
+    window.refresh()
+    assert heavy_calls == ["backup", "storage"]
+    heavy_calls.clear()
+
+    # 5s later: fast telemetry runs, heavy scans skipped
+    clock[0] += 5.0
+    window.refresh()
+    assert heavy_calls == []
+    assert "server" in fast_calls
+
+    # 90s later: heavy scans run again
+    clock[0] += 90.0
+    window.refresh()
+    assert heavy_calls == ["backup", "storage"]
+    heavy_calls.clear()
+
+    # Switching to idle throttles interval >= 30s and skips heavy scans
+    window._set_idle_mode(True)
+    assert window.refresh_timer.interval() >= 30_000
+    clock[0] += 120.0
+    window.refresh()
+    assert heavy_calls == []
+
+    # Resuming active restores configured interval and triggers immediate refresh
+    fast_calls.clear()
+    window._set_idle_mode(False)
+    assert window.refresh_timer.interval() == window._settings.refresh_interval_seconds * 1000
+    assert "server" in fast_calls
+    assert heavy_calls == ["backup", "storage"]
+
+    window._auto_start = False
+    window.close()
+
+
+def test_overview_host_play_hub_readiness_ram_warning_and_join_copy(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
+    window = MainWindow(settings_manager=settings_mgr, auto_start=False)
+    monkeypatch.setattr(window.server_diagnostics, "refresh", lambda **kwargs: True)
+
+    # Readiness transitions
+    window.update_server({"ActiveState": "inactive", "SubState": "dead"})
+    assert window.overview_page.server_badge.text() == "Stopped"
+
+    window.update_server({"ActiveState": "active", "SubState": "running", "MainPID": "123"})
+    assert window.overview_page.server_badge.text() == "Loading World..."
+
+    window.update_server_health(ServerProcessHealth(slp_available=True, players_online=0, players_max=8))
+    assert window.overview_page.server_badge.text() == "Ready for Players"
+
+    window.update_server({"ActiveState": "deactivating", "SubState": "stop-sigterm"})
+    assert window.overview_page.server_badge.text() == "Stopping..."
+
+    window.update_server({"ActiveState": "failed", "SubState": "failed"})
+    assert window.overview_page.server_badge.text() == "Failed"
+
+    # Hardware preset badge sync
+    assert "Host+Play Laptop" in window.overview_page.hardware_preset_badge.text()
+    idx = window.settings_page.hardware_profile_combo.findData("dedicated_high_spec")
+    window.settings_page.hardware_profile_combo.setCurrentIndex(idx)
+    assert "Dedicated" in window.overview_page.hardware_preset_badge.text()
+
+    # Host RAM indicator tones + Start confirmation warning when low
+    window.update_host_memory(
+        HostMemoryStatus(total_bytes=16 * 1024 ** 3, available_bytes=2 * 1024 ** 3)
+    )
+    assert "Low RAM" in window.overview_page.host_ram_badge.text()
+
+    captured_prompts = []
+
+    def fake_question(_parent, title, text, *_args):
+        captured_prompts.append((title, text))
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", fake_question)
+    window.control("start")
+    assert len(captured_prompts) == 1
+    assert "WARNING" in captured_prompts[0][1]
+    assert "closing heavy apps" in captured_prompts[0][1].lower()
+
+    window.update_host_memory(
+        HostMemoryStatus(total_bytes=16 * 1024 ** 3, available_bytes=5 * 1024 ** 3)
+    )
+    assert "Moderate RAM" in window.overview_page.host_ram_badge.text()
+
+    window.update_host_memory(
+        HostMemoryStatus(total_bytes=16 * 1024 ** 3, available_bytes=9 * 1024 ** 3)
+    )
+    assert "RAM OK" in window.overview_page.host_ram_badge.text()
+
+    # Copy Join Address: Local-Only fallback vs Private Tailnet Serve endpoint
+    copied = []
+    window.overview_page.join_address_copied.connect(copied.append)
+    window.overview_page.copy_join_button.click()
+    assert window.overview_page.join_mode_badge.text() == "Local-Only"
+    assert copied[-1] == "127.0.0.1:25565"
+    assert app.clipboard().text() == "127.0.0.1:25565"
+
+    window.update_network(
+        NetworkStatus(
+            tailscale_installed=True,
+            tailscale_running=True,
+            backend_state="Running",
+            self_dns_name="mc-host.example.ts.net",
+            tailscale_ips=("100.64.0.10",),
+            server_listening=True,
+            server_bind_addresses=("127.0.0.1:25565",),
+            tailscale_serve_configured=True,
+            serve_status=TailscaleServeStatus(
+                inspected=True,
+                configured=True,
+                tcp_endpoints=(
+                    TailscaleServeEndpoint(
+                        protocol="tcp",
+                        listen_port=25565,
+                        backend_target="127.0.0.1:25565",
+                        targets_localhost_minecraft=True,
+                        funnel_enabled=False,
+                        host_port="mc-host.example.ts.net:25565",
+                    ),
+                ),
+                funnel_enabled=False,
+            ),
+        )
+    )
+    window.overview_page.copy_join_button.click()
+    assert window.overview_page.join_mode_badge.text() == "Private Tailnet"
+    assert copied[-1] == "mc-host.example.ts.net:25565"
+
+    window.close()
+
+
+def test_ui_whitelist_and_tuning_confirm_and_cancel_flows(tmp_path, monkeypatch):
+    _app = QApplication.instance() or QApplication([])
+    server_dir = tmp_path / "server"
+    server_dir.mkdir()
+    props = server_dir / "server.properties"
+    props.write_text(
+        "# comment\nserver-ip=127.0.0.1\nserver-port=25565\nonline-mode=false\n"
+        "max-players=5\nview-distance=10\nsimulation-distance=10\ndifficulty=normal\n"
+        "white-list=true\nenforce-whitelist=false\n",
+        encoding="utf-8",
+    )
+    wl = server_dir / "whitelist.json"
+    wl.write_text("[]\n", encoding="utf-8")
+
+    settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
+    window = MainWindow(
+        settings_manager=settings_mgr,
+        auto_start=False,
+        server_dir=server_dir,
+    )
+    monkeypatch.setattr(window, "_refresh_players", lambda: None)
+
+    # Cancel leaves whitelist untouched with no backup
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Cancel
+    )
+    window.players_page.friend_username_edit.setText("FriendOne")
+    window.players_page.add_friend_button.click()
+    assert json.loads(wl.read_text(encoding="utf-8")) == []
+    assert list(server_dir.glob("whitelist.json.pre-change-*")) == []
+
+    # Confirm adds FriendOne with exact-case offline UUIDv3
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Yes
+    )
+    window.players_page.add_friend_button.click()
+    entries = json.loads(wl.read_text(encoding="utf-8"))
+    assert entries == [{"uuid": compute_offline_uuid("FriendOne"), "name": "FriendOne"}]
+    assert len(list(server_dir.glob("whitelist.json.pre-change-*"))) == 1
+
+    # Apply Laptop Host+Play preset via SettingsPage button
+    window.settings_page.apply_laptop_preset_button.click()
+    updated_props = props.read_text(encoding="utf-8")
+    assert "# comment" in updated_props
+    assert "server-ip=127.0.0.1" in updated_props
+    assert "max-players=8" in updated_props
+    assert "view-distance=8" in updated_props
+    assert "simulation-distance=6" in updated_props
+    assert len(list(server_dir.glob("server.properties.pre-change-*"))) == 1
+
+    # Remove FriendOne through PlayersPage handler
+    window._on_whitelist_remove("FriendOne")
+    assert json.loads(wl.read_text(encoding="utf-8")) == []
+
+    window.close()
+
+
+def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QHeaderView
+    from leoworld_control_center.models.backup_status import (
+        BackupVerificationResult,
+        BackupVerificationState,
+    )
+    from leoworld_control_center.ui.pages.backups_page import compact_verification_note
+
+    _app = QApplication.instance() or QApplication([])
+    settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
+    window = MainWindow(settings_manager=settings_mgr, auto_start=False)
+    monkeypatch.setattr(window.server_diagnostics, "refresh", lambda **kwargs: True)
+
+    # 1. Backups table column modes + concise notes + full summary tooltip
+    hdr = window.backups_page.table.horizontalHeader()
+    assert hdr.sectionResizeMode(0) == QHeaderView.ResizeMode.ResizeToContents
+    assert hdr.sectionResizeMode(5) == QHeaderView.ResizeMode.Stretch
+
+    ver_26x = BackupVerificationResult(
+        backup_path="/tmp/b1",
+        backup_name="20261229-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="full_server_nested",
+        summary="Verified structure (level.dat, dimensions/minecraft/overworld/region/*.mca, server.properties, and metadata present; not a live boot/restorability guarantee).",
+    )
+    ver_classic = BackupVerificationResult(
+        backup_path="/tmp/b2",
+        backup_name="20261228-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="full_server_nested",
+        summary="Verified structure (level.dat, region/*.mca, server.properties, and metadata present).",
+    )
+    ver_world = BackupVerificationResult(
+        backup_path="/tmp/b3",
+        backup_name="20261227-040000",
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type="world_only",
+        summary="Verified world-only structure.",
+    )
+    assert compact_verification_note(ver_26x) == "Verified (26.x layout)"
+    assert compact_verification_note(ver_classic) == "Verified (classic)"
+    assert compact_verification_note(ver_world) == "Verified (world-only)"
+
+    entry1 = BackupEntry(
+        name="20261229-040000",
+        category="Daily",
+        path="/tmp/b1",
+        timestamp_display="2026-12-29 04:00:00",
+        sort_timestamp=10.0,
+        size_bytes=1024,
+        has_world_level=True,
+    )
+    window.backups_page.update_inventory(
+        BackupInventory(
+            backup_root=str(tmp_path),
+            script_path=str(tmp_path / "backup"),
+            script_exists=True,
+            root_exists=True,
+            entries=(entry1,),
+        )
+    )
+    window.backups_page.update_verifications({entry1.path: ver_26x})
+    notes_item = window.backups_page.table.item(0, 5)
+    assert notes_item.text() == "Verified (26.x layout)"
+    assert notes_item.toolTip() == ver_26x.summary
+
+    # 2. Overview row label switches between "Last Started" (stopped) and "Started" (active)
+    window.update_server({"ActiveState": "inactive", "SubState": "dead"})
+    assert window.overview_page.server_kv._key_labels["started"].text() == "Last Started"
+    window.update_server({"ActiveState": "active", "SubState": "running", "MainPID": "555"})
+    assert window.overview_page.server_kv._key_labels["started"].text() == "Started"
+
+    # 3. Immediate network_service.refresh() after stop when backup_on_stop_enabled=True (even while idle)
+    net_refreshes = []
+    monkeypatch.setattr(window.network_service, "refresh", lambda: net_refreshes.append(True))
+    window.overview_page.backup_on_stop_check.setChecked(True)
+    window._set_idle_mode(True)
+    window.backup_on_stop.arm()
+    window.update_server({"ActiveState": "inactive", "SubState": "dead"})
+    assert len(net_refreshes) == 1
+    net_refreshes.clear()
+    window.operation_finished("stop", True, "Server state verified: inactive.")
+    assert len(net_refreshes) == 1
+
+    # 4. InviteFriendsDialog Local-Only note (Simple Mode wording)
+    dlg = window.overview_page.build_invite_dialog()
+    assert dlg.local_only_note.isHidden() is False
+    assert "only on this pc" in dlg.local_only_note.text().lower()
+    dlg.close()
+
+    # 5. Reset to Defaults confirms and respects Cancel; Simple/Advanced notification wording
+    window.settings_page.theme_combo.setCurrentIndex(
+        window.settings_page.theme_combo.findData("slate")
+    )
+    assert window._settings.theme == "slate"
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **kw: QMessageBox.StandardButton.Cancel
+    )
+    window.settings_page.reset_button.click()
+    assert window._settings.theme == "slate"
+
+    assert "crash" in window.settings_page.notify_server_crash_check.text().lower()
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    assert "systemd" in window.settings_page.notify_server_crash_check.text().lower()
+
+    window.close()
+
+
+def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
+    from PySide6.QtWidgets import QSizePolicy
+    from leoworld_control_center.core.server_config import ServerConfigInfo
+    from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
+
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    window.update_server_config(
+        ServerConfigInfo(
+            server_dir=str(tmp_path),
+            properties_path=str(tmp_path / "server.properties"),
+            exists=True,
+            server_ip="127.0.0.1",
+            server_port="25565",
+            online_mode=False,
+            whitelist=False,
+        )
+    )
+    window.update_players(
+        PlayerInventory(
+            server_dir=str(tmp_path),
+            directory_exists=True,
+            data_state=PlayerDataState.CACHED_OFFLINE,
+            state_label="Offline (Cached Files)",
+            data_source_note="Server is stopped. Online player list is inactive.",
+        )
+    )
+
+    # 1. OverviewPage: Network card spans 2 columns in Simple Mode, no footer/auth banner/ts_ip
+    ov = window.overview_page
+    idx = ov._summary_grid.indexOf(ov.network_card)
+    assert ov._summary_grid.getItemPosition(idx) == (1, 0, 1, 2)
+    assert ov.app_card.isHidden() is True
+    assert ov._footer_notice.isHidden() is True
+    assert ov.auth_banner.isHidden() is True
+    assert ov.network_kv._values["ts_ip"].isHidden() is True
+    assert ov.server_kv._key_labels["auth"].text() == "Login Check"
+    assert ov.backup_kv._key_labels["timer"].text() == "Auto Backup"
+    assert ov.network_kv._key_labels["reachability"].text() == "Friends Access"
+
+    # 2. InviteFriendsDialog in Simple Mode uses plain gamer wording
+    simple_dlg = ov.build_invite_dialog()
+    assert simple_dlg.mode_badge.text() == "This PC Only"
+    assert "Friends-Only Lock is OFF" in simple_dlg.safety_warning_banner.label.text()
+    assert "OPTION 1: PRIVATE" in simple_dlg.ts_card.heading_label.text()
+    assert "online-mode=false" not in simple_dlg.safety_warning_banner.label.text()
+    simple_dlg.close()
+
+    # 3. PlayersPage: hugs content, hides dev banners & UUID columns in Simple Mode
+    pp = window.players_page
+    assert pp.wl_card.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Maximum
+    assert pp.notice_banner.isHidden() is True
+    assert pp.auth_banner.isHidden() is True
+    assert pp.wl_card.heading_label.text() == "ALLOWED FRIENDS"
+    assert pp.whitelist_table.isColumnHidden(1) is True
+    assert pp.whitelist_table.isColumnHidden(2) is True
+    assert "Start a session on Overview" in pp.online_status_label.text()
+
+    # 4. BackupsPage: hides technical banner & systemd unit cards in Simple Mode
+    bp = window.backups_page
+    assert bp.notice_banner.isHidden() is True
+    assert bp.timer_card.isHidden() is True
+    assert bp.service_card.isHidden() is True
+
+    # 5. SettingsPage: plain labels in Simple Mode
+    sp = window.settings_page
+    assert sp.keep_awake_check.text() == "Keep PC awake while playing"
+    assert sp.backup_on_stop_check.text() == "Automatically back up world after stopping"
+    assert sp.tuning_card.heading_label.text() == "WORLD & PERFORMANCE TUNING"
+    assert sp.tuning_whitelist_check.text() == "Friends-only mode (only listed friends can join)"
+
+    # Toggle Advanced Mode ON -> all original layouts, banners, UUID columns, and technical labels restored
+    window.sidebar.advanced_mode_toggle.setChecked(True)
+    idx_adv = ov._summary_grid.indexOf(ov.network_card)
+    assert ov._summary_grid.getItemPosition(idx_adv) == (1, 0, 1, 1)
+    assert ov.app_card.isHidden() is False
+    assert ov._footer_notice.isHidden() is False
+    assert ov.auth_banner.isHidden() is False
+    assert ov.network_kv._values["ts_ip"].isHidden() is False
+    assert ov.server_kv._key_labels["auth"].text() == "Player Auth (online-mode)"
+
+    adv_dlg = ov.build_invite_dialog()
+    assert adv_dlg.mode_badge.text() == "Local-Only"
+    assert "white-list=false" in adv_dlg.safety_warning_banner.label.text()
+    adv_dlg.close()
+
+    assert pp.notice_banner.isHidden() is False
+    assert pp.auth_banner.isHidden() is False
+    assert pp.wl_card.heading_label.text() == "FRIENDS WHITELIST (whitelist.json)"
+    assert pp.whitelist_table.isColumnHidden(1) is False
+    assert pp.whitelist_table.isColumnHidden(2) is False
+
+    assert bp.notice_banner.isHidden() is False
+    assert bp.timer_card.isHidden() is False
+    assert bp.service_card.isHidden() is False
+
+    assert "systemd-inhibit" in sp.keep_awake_check.text()
+    assert "leoworld-backup.service" in sp.backup_on_stop_check.text()
+    assert "server.properties" in sp.tuning_card.heading_label.text()
+    assert "white-list=true" in sp.tuning_whitelist_check.text()
 
     window.close()

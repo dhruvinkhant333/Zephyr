@@ -1,6 +1,6 @@
 import json
-import re
 from pathlib import Path
+import re
 
 from PySide6.QtCore import QObject, Signal
 
@@ -149,9 +149,23 @@ class StorageService(QObject):
     ):
         super().__init__(parent)
         self._target_path = Path(target_path) if target_path else Path.home()
-        self._backup_dir = Path(backup_dir) if backup_dir else DEFAULT_BACKUP_ROOT
+        self._backup_dir: Path | None = (
+            Path(backup_dir) if backup_dir else DEFAULT_BACKUP_ROOT
+        )
         self._runner = AsyncCommandRunner(self)
         self._in_flight = False
+
+    def set_paths(
+        self,
+        target_path: str | Path | None,
+        backup_dir: str | Path | None,
+    ) -> None:
+        self._runner.terminate_all()
+        self._in_flight = False
+        raw_target = str(target_path).strip() if target_path is not None else ""
+        self._target_path = Path(raw_target) if raw_target else Path.home()
+        raw_backup = str(backup_dir).strip() if backup_dir is not None else ""
+        self._backup_dir = Path(raw_backup) if raw_backup else None
 
     @property
     def has_running_processes(self) -> bool:
@@ -164,8 +178,9 @@ class StorageService(QObject):
         self._in_flight = True
         target = str(self._target_path)
 
+        has_backup_dir = bool(self._backup_dir is not None and self._backup_dir.is_dir())
         pending = {"df": None, "findmnt": None, "btrfs": None, "backup_du": None}
-        remaining = 4 if self._backup_dir.is_dir() else 3
+        remaining = 4 if has_backup_dir else 3
         if remaining == 3:
             pending["backup_du"] = CommandResult(
                 program="du",
@@ -244,7 +259,7 @@ class StorageService(QObject):
                 btrfs_metadata_profile=str(
                     btrfs_data.get("btrfs_metadata_profile") or ""
                 ),
-                backup_dir_path=str(self._backup_dir),
+                backup_dir_path=str(self._backup_dir) if self._backup_dir else "",
                 backup_dir_bytes=backup_bytes,
                 error=error,
             )

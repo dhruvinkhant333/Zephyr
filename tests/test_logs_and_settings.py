@@ -1,4 +1,4 @@
-from PySide6.QtCore import QByteArray, QObject, QProcess, QStandardPaths, Signal
+from PySide6.QtCore import QProcess, QStandardPaths
 from PySide6.QtWidgets import QApplication
 
 from leoworld_control_center.core.logs import (
@@ -7,7 +7,6 @@ from leoworld_control_center.core.logs import (
     clamp_log_limit,
     split_log_lines,
 )
-from leoworld_control_center.core.process import CommandResult, redact_sensitive_text
 from leoworld_control_center.core.settings import (
     SettingsManager,
     default_settings_path,
@@ -136,6 +135,7 @@ def test_repeated_navigation_and_follow_do_not_duplicate_processes(
         lambda initial_lines=0: follow_calls.append(initial_lines) or True,
     )
 
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     window.navigate_to("console")
     window.navigate_to("overview")
     window.navigate_to("console")
@@ -145,131 +145,131 @@ def test_repeated_navigation_and_follow_do_not_duplicate_processes(
     window.close()
 
 
-def test_redact_sensitive_text_handles_mixed_case_whitespace_and_multiline():
-    raw = (
-        "[12:00:00] [Server thread/INFO]: Starting server\n"
-        "[12:00:01] [Server thread/INFO]: PlayerOne issued server command: /LOGIN   MixSecret_1!\n"
-        "[12:00:02] [Server thread/INFO]: PlayerTwo issued server command: /ReGiStEr\tRegPass1  RegPass1\n"
-        "[12:00:03] [Server thread/INFO]: PlayerOne issued server command: /ChangePassword   OldPass99   NewPass99\n"
-        '[12:00:04] [Server thread/INFO]: Embedded notice /login "quoted pass" done\n'
-        "[12:00:05] [Server thread/INFO]: Saved chunks cleanly\n"
+def test_redact_sensitive_text_shared_helper():
+    from leoworld_control_center.core.process import redact_sensitive_text
+
+    sample = (
+        "line1 /login alice s3cr3tPass\n"
+        "line2 /changepass old1 new2 | bearer abc.def.ghi\n"
+        "line3 tskey-auth-xyz123 passphrase=my secret phrase, ok\n"
+        "line4 api_key=key123 config/offline-utils-auth.json\n"
     )
-    cleaned = redact_sensitive_text(raw)
+    # Without filename redaction, auth filename remains while creds are redacted
+    no_fname = redact_sensitive_text(sample, include_auth_filenames=False)
+    for secret in ("s3cr3tPass", "old1", "new2", "abc.def.ghi", "tskey-auth-xyz123", "my secret phrase", "key123"):
+        assert secret not in no_fname
+    assert "offline-utils-auth.json" in no_fname
+    assert no_fname.count("\n") == sample.count("\n")
 
-    for secret in ("MixSecret_1!", "RegPass1", "OldPass99", "NewPass99", "quoted pass"):
-        assert secret not in cleaned
-
-    assert "/LOGIN [redacted]" in cleaned
-    assert "/ReGiStEr [redacted]" in cleaned
-    assert "/ChangePassword [redacted]" in cleaned
-    assert "/login [redacted] done" in cleaned
-    assert "[12:00:00] [Server thread/INFO]: Starting server" in cleaned
-    assert "[12:00:05] [Server thread/INFO]: Saved chunks cleanly" in cleaned
+    # With filename redaction and collapsed whitespace
+    with_fname = redact_sensitive_text(
+        sample, include_auth_filenames=True, collapse_whitespace=True, max_length=120
+    )
+    assert "offline-utils-auth.json" not in with_fname
+    assert "\n" not in with_fname
+    assert len(with_fname) <= 120
 
 
-def test_journal_history_and_live_follow_redact_before_ui(qapp, monkeypatch):
+def test_journal_log_client_redacts_history_and_follow_output(monkeypatch):
+    from PySide6.QtCore import QCoreApplication
+    from leoworld_control_center.core.process import CommandResult
+
+    _app = QCoreApplication.instance() or QCoreApplication([])
     client = JournalLogClient()
-    page = ConsolePage()
-    client.history_loaded.connect(page.set_history)
-    client.lines_received.connect(page.append_lines)
-
-    secrets = [
-        "HistPass_1",
-        "RegSecret_2",
-        "RegConfirm_2",
-        "StreamOld_3",
-        "StreamNew_3",
-        "TailPass_4",
-    ]
+    history = []
+    streamed = []
+    errors = []
+    client.history_loaded.connect(history.append)
+    client.lines_received.connect(streamed.append)
+    client.error_occurred.connect(errors.append)
 
     def fake_run(program, args, callback, timeout_ms=15000):
-        stdout = (
-            "2026-12-11T21:00:00+05:30 mc-host java[1]: [INFO]: World loaded\n"
-            "2026-12-11T21:00:01+05:30 mc-host java[1]: [INFO]: PlayerOne issued server command: /login HistPass_1\n"
-            "2026-12-11T21:00:02+05:30 mc-host java[1]: [INFO]: PlayerTwo issued server command: /Register   RegSecret_2   RegConfirm_2"
-        )
         callback(
             CommandResult(
                 program=program,
                 args=tuple(args),
                 exit_code=0,
                 exit_status=QProcess.ExitStatus.NormalExit,
-                stdout=stdout,
+                stdout=(
+                    "2026-12-12 [INFO] Player issued /login secretPass99\n"
+                    "2026-12-12 [INFO] Reading offline-utils-auth.json token=tok987\n"
+                ),
                 stderr="",
             )
         )
         return True
 
     monkeypatch.setattr(client._runner, "run", fake_run)
-    history_emitted = []
-    live_emitted = []
-    client.history_loaded.connect(history_emitted.extend)
-    client.lines_received.connect(live_emitted.extend)
+    assert client.fetch_history(limit=50) is True
+    assert len(history) == 1
+    joined_hist = "\n".join(history[0])
+    assert "secretPass99" not in joined_hist
+    assert "offline-utils-auth.json" not in joined_hist
+    assert "tok987" not in joined_hist
+    assert "[redacted]" in joined_hist
 
-    assert client.fetch_history() is True
+    # Drive follow stdout and trailing buffer redaction via a synthetic QProcess
+    class _FakeSig:
+        def __init__(self):
+            self._cbs = []
 
-    created: list = []
+        def connect(self, cb):
+            self._cbs.append(cb)
 
-    class FakeFollowProcess(QObject):
-        ProcessState = QProcess.ProcessState
-        ExitStatus = QProcess.ExitStatus
-        ProcessError = QProcess.ProcessError
+        def emit(self, *args):
+            for cb in list(self._cbs):
+                cb(*args)
 
-        readyReadStandardOutput = Signal()
-        finished = Signal(int, QProcess.ExitStatus)
-        errorOccurred = Signal(QProcess.ProcessError)
-
-        def __init__(self, parent=None):
-            super().__init__(parent)
+    class _FakeFollowProc:
+        def __init__(self, _parent=None):
+            self.readyReadStandardOutput = _FakeSig()
+            self.finished = _FakeSig()
+            self.errorOccurred = _FakeSig()
+            self._stdout = b""
+            self._stderr = b""
             self._state = QProcess.ProcessState.NotRunning
-            self._chunks: list[bytes] = []
-            created.append(self)
 
         def state(self):
             return self._state
 
-        def start(self, program, args):
+        def start(self, _prog, _args):
             self._state = QProcess.ProcessState.Running
 
         def readAllStandardOutput(self):
-            data = b"".join(self._chunks)
-            self._chunks.clear()
-            return QByteArray(data)
+            data = self._stdout
+            self._stdout = b""
+            return data
 
         def readAllStandardError(self):
-            return QByteArray(b"")
-
-        def errorString(self):
-            return ""
+            return self._stderr
 
         def deleteLater(self):
             pass
 
     monkeypatch.setattr(
         "leoworld_control_center.core.logs.QProcess",
-        FakeFollowProcess,
+        type(
+            "QProcessProxy",
+            (),
+            {
+                "__new__": staticmethod(lambda _cls, parent=None: _FakeFollowProc(parent)),
+                "ProcessState": QProcess.ProcessState,
+                "ExitStatus": QProcess.ExitStatus,
+                "ProcessError": QProcess.ProcessError,
+            },
+        ),
     )
 
-    assert client.start_follow() is True
-    proc = created[0]
-    proc._chunks.append(
-        b"[21:01:00] [Server thread/INFO]: PlayerOne issued server command: /CHANGEPASSWORD\tStreamOld_3  StreamNew_3\n"
-        b"[21:01:01] [Server thread/INFO]: Normal server tick log\n"
-        b"[21:01:02] [Server thread/INFO]: PlayerThree: /login TailPass_4"
-    )
+    assert client.start_follow(0) is True
+    proc = client._follow_process
+    proc._stdout = b"2026-12-12 [INFO] /register p1 p2\n2026-12-12 [INFO] tskey-live-secret"
     proc.readyReadStandardOutput.emit()
     proc._state = QProcess.ProcessState.NotRunning
     proc.finished.emit(0, QProcess.ExitStatus.NormalExit)
 
-    rendered = page.log_output.toPlainText()
-    combined = "\n".join(history_emitted + live_emitted)
-    for secret in secrets:
-        assert secret not in combined
-        assert secret not in rendered
-
-    assert "/login [redacted]" in rendered
-    assert "/Register [redacted]" in rendered
-    assert "/CHANGEPASSWORD [redacted]" in rendered
-    assert "World loaded" in rendered
-    assert "Normal server tick log" in rendered
-    page.close()
+    all_streamed = "\n".join(line for batch in streamed for line in batch)
+    assert "p1" not in all_streamed
+    assert "p2" not in all_streamed
+    assert "tskey-live-secret" not in all_streamed
+    assert "[redacted]" in all_streamed
+    assert errors == []

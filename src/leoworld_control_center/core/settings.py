@@ -1,7 +1,7 @@
 import json
 import os
-import tempfile
 from pathlib import Path
+import tempfile
 
 from PySide6.QtCore import QObject, QStandardPaths, Signal
 

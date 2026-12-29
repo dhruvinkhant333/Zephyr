@@ -1,7 +1,7 @@
-import os
-import re
 from datetime import datetime
+import os
 from pathlib import Path
+import re
 
 from PySide6.QtCore import QObject, Signal
 
@@ -303,16 +303,31 @@ class BackupService(QObject):
         self,
         backup_root: Path | None = None,
         script_path: Path | None = None,
+        backup_service: str = BACKUP_SERVICE,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
-        self._backup_root = Path(backup_root) if backup_root else DEFAULT_BACKUP_ROOT
+        self._backup_root: Path | None = (
+            Path(backup_root) if backup_root else DEFAULT_BACKUP_ROOT
+        )
         self._script_path = Path(script_path) if script_path else DEFAULT_BACKUP_SCRIPT
+        self._backup_service = backup_service
         self._runner = AsyncCommandRunner(self)
         self._in_flight = False
 
+    def set_context(
+        self,
+        backup_root: str | Path | None,
+        backup_service: str = "",
+    ) -> None:
+        self._runner.terminate_all()
+        self._in_flight = False
+        raw = str(backup_root).strip() if backup_root is not None else ""
+        self._backup_root = Path(raw) if raw else None
+        self._backup_service = (backup_service or "").strip()
+
     @property
-    def backup_root(self) -> Path:
+    def backup_root(self) -> Path | None:
         return self._backup_root
 
     @property
@@ -326,6 +341,25 @@ class BackupService(QObject):
     def refresh_inventory(self) -> bool:
         if self._in_flight:
             return False
+
+        if self._backup_root is None:
+            health = compute_backup_health((), False, None, ())
+            self.inventory_received.emit(
+                BackupInventory(
+                    backup_root="",
+                    script_path=str(self._script_path),
+                    script_exists=False,
+                    root_exists=False,
+                    entries=(),
+                    total_size_bytes=None,
+                    available_bytes=None,
+                    filesystem_total_bytes=None,
+                    recent_runs=(),
+                    health=health,
+                    error="No backup directory configured for this profile.",
+                )
+            )
+            return True
 
         root_exists = self._backup_root.is_dir()
         script_exists = self._script_path.is_file()
@@ -348,12 +382,6 @@ class BackupService(QObject):
             )
             self.inventory_received.emit(inventory)
             return True
-
-        targets = [str(self._backup_root)]
-        for sub in ("daily", "weekly"):
-            sub_dir = self._backup_root / "automated" / sub
-            if sub_dir.is_dir():
-                targets.append(str(sub_dir))
 
         self._in_flight = True
         pending: dict[str, CommandResult | None] = {"du": None, "journal": None}
@@ -413,21 +441,33 @@ class BackupService(QObject):
             pending["journal"] = result
             maybe_finish()
 
-        self._runner.run("du", ["-d", "1", "-B1", *targets], on_du)
-        self._runner.run(
-            "journalctl",
-            [
-                "--user",
-                "-u",
-                BACKUP_SERVICE,
-                "-n",
-                "80",
-                "--no-pager",
-                "-o",
-                "short-iso",
-            ],
-            on_journal,
-        )
+        self._runner.run("du", ["-d", "3", "-B1", str(self._backup_root)], on_du)
+        if self._backup_service:
+            self._runner.run(
+                "journalctl",
+                [
+                    "--user",
+                    "-u",
+                    self._backup_service,
+                    "-n",
+                    "80",
+                    "--no-pager",
+                    "-o",
+                    "short-iso",
+                ],
+                on_journal,
+            )
+        else:
+            on_journal(
+                CommandResult(
+                    program="journalctl",
+                    args=(),
+                    exit_code=0,
+                    exit_status=None,
+                    stdout="",
+                    stderr="",
+                )
+            )
         return True
 
     def cleanup(self) -> None:

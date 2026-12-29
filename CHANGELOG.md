@@ -1,10 +1,43 @@
 # Changelog
 
-All notable changes to **LeoWorld Control Center** are documented in this file.
+All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). Work under `0.3.0 (Prepared)` reflects the reconciled `v0.3.0` release candidate on `main` licensed under the **MIT License** ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld). Earlier public repository snapshots (`0d5db21`–`822f485`) were distributed under `Apache-2.0` and retain their original license terms for those snapshots.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.4.0` reflects the current `feat/v0.4-universal-zephyr` milestone (`245` headless pytest tests passing offline), prepared for owner review, commit, tag, and GitHub release.
 
-## [0.3.0] - Prepared (Pending Owner Push & Release Tag)
+## [0.4.0] - 2026-12-29 (Prepared — `feat/v0.4-universal-zephyr`)
+
+### Highlights
+- **Zephyr Rebrand & Host+Play Hub:** Calm 4-tab Simple Mode default with 1-click Advanced Mode revealing all 10 diagnostic tabs; readiness badges, Host Free RAM headroom guard, hardware presets, **Invite Friends** guide, session automation (**Keep-Awake**, **Auto-Stop on Empty**, **Backup on Stop**), and safe atomic `server.properties` / `whitelist.json` editing.
+- **Universal Server Profiles (Batch 4A):** Immutable `ServerProfile` model & validators (`models/profile.py`), atomic `ProfileManager` (`profiles.json`, auto-seeding legacy defaults), symlink-safe `inspect_server_directory()`, dynamic service decoupling across all core services, `enforce-secure-profile` safe toggle, sidebar profile switcher, and `ImportServerDialog`.
+- **Direct Managed Java Runner & JVM Presets (Batch 4B):** Auto-Java runtime discovery & MC-to-Java version mapping (`core/java_runtime.py`), `host_play_zgc` / `aikar_g1gc` / `minimal` presets (with safe G1GC fallback), `ManagedServerRunner` (`core/managed_runner.py`) with EULA/JAR/symlink checks, optional unprivileged `nice` priority, live redacted stdout/stderr console, allowlisted `whitelist reload`, and shutdown/profile-switch guards.
+- **Create Server Wizard & Curated Modrinth Essentials (Batch 4C):** Stdlib-only HTTPS + hash-verified `core/downloads.py` (`tarfile(..., filter="data")` JRE extraction), Paper Fill v3 / Fabric Meta v2 / Vanilla Piston Meta v2 (SHA-1 labeled) / Adoptium Temurin v3 resolvers, `CreateServerDialog` (mandatory unchecked EULA gate), and 6 curated Modrinth essentials (`lithium`, `ferrite-core`, `geyser`, `floodgate`, `easyauth`, `skinsrestorer`) with SHA-512 verification and safe removal.
+- **Built-in `playitd --ipc stdio` Tunnel, Standalone Reflink Backups & UI Polish (Batch 4D):** Per-profile `PlayitTunnelService` (`0o700` dirs, never reads `playit.toml`, enforces offline-mode whitelist safety gate), `StandaloneBackupService` (`cp -a --reflink=auto -T` + **Back Up Now** on `BackupsPage`), unified **Backup on Stop** routing, crisp sidebar `+` button padding, clean KDE window title (`Host+Play Hub — Zephyr`), and `245` passing offline headless pytest tests.
+
+### Earlier Host+Play Hub Work (Batches 1–3, included in `0.4.0`)
+
+### Batch 1 — Core Reliability, Redaction & Host+Play Foundation
+- Routed `SystemdClient` exclusively through `AsyncCommandRunner` with per-command timeout isolation and added `SystemdClient.cleanup()`.
+- Fixed unexpected-stop notification tracking across `active -> deactivating -> inactive` transitions in `NotificationService`.
+- Unified secret redaction via `redact_sensitive_text()` in `core/process.py` across logs (history & live follow), notifications, and player journal parsing.
+- Debounced `PerformanceHistoryService` disk writes with a dirty flag and 60s flush interval (plus guaranteed flush on `cleanup()` and `clear_history()`).
+- Added read-only host RAM parsing (`/proc/meminfo`), Host+Play headroom checks, and explicit `ServerReadiness` classification (`models/performance.py`, `models/server_status.py`, `core/host_resources.py`).
+
+### Batch 2 — Simple/Advanced Mode, Host+Play Session Hub & Safe Config Writer
+- Added backward-compatible `ui_mode`, `hardware_profile`, and `host_ram_warn_gib` preferences in `AppSettings` and `SettingsPage`.
+- Added accessible **Advanced Mode** toggle in `SidebarNav` defaulting to a 4-tab Simple Mode while revealing all 10 tabs in Advanced Mode.
+- Upgraded `OverviewPage` into the **Play Session Hub** with readiness badge, Host Free RAM headroom indicator + pre-start warning, Hardware Preset badge, and **Copy Join Address** (`Private Tailnet` vs `Local-Only`).
+- Added `models/config_edits.py` and `core/config_writer.py` enforcing preview, confirmation, `.pre-change` backup, `O_NOFOLLOW` symlink guards, atomic `os.replace()`, and verification for safe `server.properties` tuning and exact-case `whitelist.json` Add/Remove.
+
+### Batch 3 — Bug Fixes, Tiered/Idle Polling, Session Automation & Crossplay Invite Guide
+- Fixed Minecraft 26.x backup verification (`world/dimensions/minecraft/overworld/region/`) while keeping symlink-escape protections.
+- Fixed GNU `du` subtree skipping by switching `BackupService` to single-root `du -d 3 -B1 <root>`.
+- Fixed `"Preview && Apply Tuning"` button mnemonic escaping on `SettingsPage`.
+- Added tiered heavy-scan polling (`>= 90s` cadence + tab/manual refresh) and idle-aware throttling (`>= 30s` when minimized/inactive).
+- Polished Simple vs Advanced separation on `OverviewPage`, `PlayersPage` (Online Players & Friends Whitelist moved to top), and `SettingsPage` without removing any Advanced controls.
+- Added `KeepAwakeGuard` (`systemd-inhibit`), `EmptyServerTracker` (SLP-verified countdown), `BackupOnStopCoordinator`, and `SystemdClient.trigger_backup()` (`leoworld-backup.service` only).
+- Added read-only filename-based GeyserMC detection (`core/crossplay.py`) and accessible `InviteFriendsDialog` with Tailscale, `playit.gg` + offline-mode whitelist safety warning, crossplay TCP/UDP notes, and integrated-GPU tips.
+
+## [0.3.0] - Prepared (Pending Owner Commit, Tag & Public History)
 
 ### Stage 1 — Remote Access Foundation (Read-Only)
 - Added `RemoteAccessAssessment` and `RemoteAccessState` typed posture classification in `models/diagnostics.py` and `core/remote_access.py`.
@@ -30,11 +63,9 @@ All notable changes to **LeoWorld Control Center** are documented in this file.
 - Upgraded `BackupVerificationService.verify_entries_async()` to run snapshot checks off the Qt UI thread using a single-worker `QThreadPool`.
 - Extended `AppSettings` (`models/settings.py`) and `SettingsPage` with backward-compatible notification preferences, updated page keyboard shortcuts (`Alt+1`–`Alt+0`, `Ctrl+R`, `F5`), and integrated a collapsible Recent Alerts card into `OverviewPage`.
 
-### Repository Foundation, Security Hardening & GitHub Readiness
+### Repository Foundation & GitHub Readiness
 - Added structured documentation under `docs/` (Product Charter/Roadmap/Requirements, Architecture specs, Compatibility Matrix, Engineering Journal, Python Skill Matrix, and ADRs).
-- Added community/CI scaffolding (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`, GitHub issue/PR templates, and `.github/workflows/{tests,lint,build}.yml` with `contents: read` permissions and SHA-pinned GitHub Actions).
-- Added `redact_sensitive_text()` across live and historical `journalctl` output (`core/logs.py`) and hardened `scripts/install-desktop.sh` against symlink targets and `Exec=` metacharacters.
-- Replaced hardcoded static server runtime/limit strings in `OverviewPage` and `ServerPage` with dynamic SLP/process/config values, and completed public repository URLs and AppStream metadata (`org.leoworld.ControlCenter.metainfo.xml`).
+- Added community/CI scaffolding (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `AGENTS.md`, GitHub issue/PR templates, and `.github/workflows/{tests,lint,build}.yml`).
 
 ---
 

@@ -1,6 +1,6 @@
-import math
 from dataclasses import dataclass, field
 from enum import StrEnum
+import math
 
 
 class OverloadSeverity(StrEnum):
@@ -237,3 +237,54 @@ class PerformanceSnapshot:
     persistence_path: str = ""
     persistence_error: str = ""
     max_retained_samples: int = 360
+
+
+@dataclass(frozen=True)
+class HostMemoryStatus:
+    """Read-only snapshot of host RAM parsed from /proc/meminfo."""
+
+    total_bytes: int | None = None
+    available_bytes: int | None = None
+    error: str = ""
+
+    @property
+    def is_available(self) -> bool:
+        return (
+            self.total_bytes is not None
+            and self.available_bytes is not None
+            and self.total_bytes > 0
+        )
+
+    @property
+    def used_bytes(self) -> int | None:
+        if not self.is_available:
+            return None
+        return max(0, self.total_bytes - self.available_bytes)  # type: ignore[operator]
+
+    @property
+    def total_gib(self) -> float | None:
+        if self.total_bytes is None:
+            return None
+        return round(self.total_bytes / (1024.0 ** 3), 2)
+
+    @property
+    def available_gib(self) -> float | None:
+        if self.available_bytes is None:
+            return None
+        return round(self.available_bytes / (1024.0 ** 3), 2)
+
+    @property
+    def used_percent(self) -> float | None:
+        if not self.is_available:
+            return None
+        return round((self.used_bytes / self.total_bytes) * 100.0, 1)  # type: ignore[operator]
+
+
+@dataclass(frozen=True)
+class HostPlayHeadroomStatus:
+    """Pre-start Host+Play RAM headroom evaluation."""
+
+    memory: HostMemoryStatus
+    min_available_bytes: int
+    sufficient: bool | None
+    warning: str = ""

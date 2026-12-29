@@ -7,14 +7,39 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPushButton,
+    QSpinBox,
 )
 
 from leoworld_control_center import __version__
+from leoworld_control_center.core.java_runtime import (
+    describe_jvm_args,
+    detect_server_jars,
+    discover_java_runtimes,
+    select_java_runtime,
+)
+from leoworld_control_center.core.server_config import ServerConfigInfo
+from leoworld_control_center.models.config_edits import (
+    MAX_MAX_PLAYERS,
+    MAX_SIMULATION_DISTANCE,
+    MAX_VIEW_DISTANCE,
+    MIN_MAX_PLAYERS,
+    MIN_SIMULATION_DISTANCE,
+    MIN_VIEW_DISTANCE,
+    VALID_DIFFICULTIES,
+    SafeServerTuning,
+)
+from leoworld_control_center.models.profile import ServerProfile, validate_server_jar
+from leoworld_control_center.models.runtime import JvmPreset
 from leoworld_control_center.models.settings import (
+    HARDWARE_PROFILE_LABELS,
+    VALID_AUTO_STOP_EMPTY_MINUTES,
     VALID_CPU_CRIT_THRESHOLDS,
     VALID_CPU_WARN_THRESHOLDS,
+    VALID_HARDWARE_PROFILES,
+    VALID_HOST_RAM_WARN_GIB,
     VALID_LOG_LIMITS,
     VALID_MEM_CRIT_MIB,
     VALID_MEM_WARN_MIB,
@@ -23,6 +48,7 @@ from leoworld_control_center.models.settings import (
     VALID_REFRESH_INTERVALS,
     VALID_SUSTAINED_SAMPLES,
     VALID_THEMES,
+    VALID_UI_MODES,
     AppSettings,
 )
 from leoworld_control_center.ui.components import Card, InfoBanner, KeyValueGrid
@@ -31,17 +57,22 @@ from leoworld_control_center.ui.styles.theme import THEMES
 
 
 class SettingsPage(BasePage):
-    """Local application preferences and runtime diagnostics."""
+    """Local application preferences, Host+Play presets, safe tuning, and diagnostics."""
 
     settings_submitted = Signal(object)
     reset_requested = Signal()
+    tuning_apply_requested = Signal(object)
+    laptop_preset_requested = Signal()
+    runtime_profile_updated = Signal(object)
 
     def __init__(self, config_path: str = "", parent=None):
         super().__init__(
             "Settings",
-            "Configure interface preferences and inspect local application diagnostics.",
+            "Configure Host+Play mode, presets, safe server tuning, and preferences.",
             parent,
         )
+        self._active_profile: ServerProfile | None = None
+        self._detected_java_major: int | None = None
 
         self._updating_widgets = False
 
@@ -49,8 +80,219 @@ class SettingsPage(BasePage):
         self.status_banner.hide()
         self.page_layout.addWidget(self.status_banner)
 
-        pref_card = Card("APPLICATION PREFERENCES")
-        form = QFormLayout()
+        host_card = Card("HOST+PLAY MODE & PRESETS")
+        host_form = QFormLayout()
+        host_form.setContentsMargins(0, 0, 0, 0)
+        host_form.setSpacing(12)
+        host_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.ui_mode_combo = QComboBox()
+        self.ui_mode_combo.setAccessibleName("Interface mode")
+        self.ui_mode_combo.setAccessibleDescription(
+            "Choose between Simple Mode (Play Hub, Players, Backups, Settings) and Advanced Mode (all diagnostic tabs)."
+        )
+        ui_mode_labels = {
+            "simple": "Simple Mode (Play Hub)",
+            "advanced": "Advanced Mode (All Diagnostics)",
+        }
+        for key in VALID_UI_MODES:
+            self.ui_mode_combo.addItem(ui_mode_labels[key], key)
+        self.ui_mode_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.hardware_profile_combo = QComboBox()
+        self.hardware_profile_combo.setAccessibleName("Hardware profile preset")
+        self.hardware_profile_combo.setAccessibleDescription(
+            "Select the hardware profile used for Host+Play player-count warnings and presets."
+        )
+        for key in VALID_HARDWARE_PROFILES:
+            self.hardware_profile_combo.addItem(HARDWARE_PROFILE_LABELS[key], key)
+        self.hardware_profile_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.host_ram_warn_combo = QComboBox()
+        self.host_ram_warn_combo.setAccessibleName("Host RAM warning threshold")
+        self.host_ram_warn_combo.setAccessibleDescription(
+            "Warn before starting the server if available host RAM drops below this GiB threshold."
+        )
+        for gib in VALID_HOST_RAM_WARN_GIB:
+            self.host_ram_warn_combo.addItem(f"{gib} GiB free minimum", gib)
+        self.host_ram_warn_combo.currentIndexChanged.connect(self._emit_settings)
+
+        host_form.addRow("Navigation Mode", self.ui_mode_combo)
+        host_form.addRow("Hardware Preset", self.hardware_profile_combo)
+        host_form.addRow("Pre-Start RAM Warning", self.host_ram_warn_combo)
+        host_card.body_layout.addLayout(host_form)
+        self.page_layout.addWidget(host_card)
+
+        self.session_auto_card = Card("SESSION AUTOMATION")
+        auto_form = QFormLayout()
+        auto_form.setContentsMargins(0, 0, 0, 0)
+        auto_form.setSpacing(10)
+        auto_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.keep_awake_check = QCheckBox(
+            "Keep host awake while server session is active (systemd-inhibit)"
+        )
+        self.keep_awake_check.setAccessibleName("Keep host awake during session")
+        self.keep_awake_check.setAccessibleDescription(
+            "Hold a systemd sleep inhibit lock while the Minecraft server is active or starting."
+        )
+        self.keep_awake_check.toggled.connect(self._emit_settings)
+
+        self.auto_stop_empty_combo = QComboBox()
+        self.auto_stop_empty_combo.setAccessibleName("Auto-stop when empty")
+        self.auto_stop_empty_combo.setAccessibleDescription(
+            "Gracefully stop the server after SLP verifies zero players online for this duration."
+        )
+        for mins in VALID_AUTO_STOP_EMPTY_MINUTES:
+            label = "Disabled" if mins == 0 else f"After {mins} minutes empty"
+            self.auto_stop_empty_combo.addItem(label, mins)
+        self.auto_stop_empty_combo.currentIndexChanged.connect(self._emit_settings)
+
+        self.backup_on_stop_check = QCheckBox(
+            "Trigger leoworld-backup.service automatically after server stops"
+        )
+        self.backup_on_stop_check.setAccessibleName("Backup on stop")
+        self.backup_on_stop_check.setAccessibleDescription(
+            "Run the existing leoworld-backup.service unit once after the server stops and port 25565 is free."
+        )
+        self.backup_on_stop_check.toggled.connect(self._emit_settings)
+
+        auto_form.addRow("Sleep Protection", self.keep_awake_check)
+        auto_form.addRow("Auto-Stop on Empty", self.auto_stop_empty_combo)
+        auto_form.addRow("Backup on Stop", self.backup_on_stop_check)
+        self.session_auto_card.body_layout.addLayout(auto_form)
+        self.page_layout.addWidget(self.session_auto_card)
+
+        self.tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
+        tuning_card = self.tuning_card
+        self.tuning_note = QLabel(
+            "Changes show a diff preview, require confirmation, create a .pre-change backup, "
+            "and write atomically. server-ip and authentication files are never modified."
+        )
+        tuning_note = self.tuning_note
+        tuning_note.setObjectName("muted")
+        tuning_note.setWordWrap(True)
+        tuning_card.body_layout.addWidget(tuning_note)
+
+        tuning_form = QFormLayout()
+        tuning_form.setContentsMargins(0, 0, 0, 0)
+        tuning_form.setSpacing(10)
+        tuning_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.tuning_max_players_spin = QSpinBox()
+        self.tuning_max_players_spin.setRange(MIN_MAX_PLAYERS, MAX_MAX_PLAYERS)
+        self.tuning_max_players_spin.setValue(8)
+        self.tuning_max_players_spin.setAccessibleName("Max players")
+        self.tuning_max_players_spin.setAccessibleDescription(
+            "Maximum player slots for server.properties (1-100; warns above 8 on Host+Play Laptop)."
+        )
+
+        self.tuning_view_dist_spin = QSpinBox()
+        self.tuning_view_dist_spin.setRange(MIN_VIEW_DISTANCE, MAX_VIEW_DISTANCE)
+        self.tuning_view_dist_spin.setValue(8)
+        self.tuning_view_dist_spin.setAccessibleName("View distance")
+        self.tuning_view_dist_spin.setAccessibleDescription(
+            "Chunk view distance in server.properties (4-16)."
+        )
+
+        self.tuning_sim_dist_spin = QSpinBox()
+        self.tuning_sim_dist_spin.setRange(MIN_SIMULATION_DISTANCE, MAX_SIMULATION_DISTANCE)
+        self.tuning_sim_dist_spin.setValue(6)
+        self.tuning_sim_dist_spin.setAccessibleName("Simulation distance")
+        self.tuning_sim_dist_spin.setAccessibleDescription(
+            "Chunk simulation distance in server.properties (4-12)."
+        )
+
+        self.tuning_difficulty_combo = QComboBox()
+        self.tuning_difficulty_combo.setAccessibleName("Game difficulty")
+        self.tuning_difficulty_combo.setAccessibleDescription(
+            "Minecraft game difficulty stored in server.properties."
+        )
+        for diff in VALID_DIFFICULTIES:
+            self.tuning_difficulty_combo.addItem(diff.title(), diff)
+
+        self.tuning_whitelist_check = QCheckBox("Require whitelist (white-list=true)")
+        self.tuning_whitelist_check.setAccessibleName("Require server whitelist")
+        self.tuning_whitelist_check.setAccessibleDescription(
+            "Enable or disable white-list enforcement in server.properties."
+        )
+
+        self.tuning_enforce_wl_check = QCheckBox(
+            "Enforce whitelist immediately (enforce-whitelist=true)"
+        )
+        self.tuning_enforce_wl_check.setAccessibleName("Enforce whitelist immediately")
+        self.tuning_enforce_wl_check.setAccessibleDescription(
+            "Kick non-whitelisted players immediately when the whitelist reloads."
+        )
+
+        self._secure_profile_online_mode: bool | None = None
+        self._secure_profile_value: bool = True
+        self.tuning_secure_profile_check = QCheckBox(
+            "Allow offline/non-Mojang chat (disable secure profile)"
+        )
+        self.tuning_secure_profile_check.setAccessibleName("Offline chat secure profile toggle")
+        self.tuning_secure_profile_check.setAccessibleDescription(
+            "Toggle enforce-secure-profile in server.properties so Minecraft 1.19+ offline clients can chat without Mojang signature errors."
+        )
+        self.tuning_secure_profile_check.toggled.connect(
+            self._on_secure_profile_toggled
+        )
+
+        self.tuning_secure_profile_warning = InfoBanner(
+            "Note: online-mode=false while enforce-secure-profile=true — Minecraft 1.19+ offline clients may see chat or join errors.",
+            "warning",
+        )
+        self.tuning_secure_profile_warning.hide()
+
+        tuning_form.addRow("Max Players", self.tuning_max_players_spin)
+        tuning_form.addRow("View Distance (chunks)", self.tuning_view_dist_spin)
+        tuning_form.addRow("Simulation Distance (chunks)", self.tuning_sim_dist_spin)
+        tuning_form.addRow("Difficulty", self.tuning_difficulty_combo)
+        tuning_form.addRow("Whitelist", self.tuning_whitelist_check)
+        tuning_form.addRow("", self.tuning_enforce_wl_check)
+        tuning_form.addRow("Signed Chat", self.tuning_secure_profile_check)
+        tuning_card.body_layout.addLayout(tuning_form)
+        tuning_card.body_layout.addWidget(self.tuning_secure_profile_warning)
+
+        tuning_actions = QHBoxLayout()
+        tuning_actions.setSpacing(10)
+        self.apply_laptop_preset_button = QPushButton(
+            "Apply Laptop Host+Play Preset (5-8 Players)"
+        )
+        self.apply_laptop_preset_button.setAccessibleName(
+            "Apply Laptop Host+Play Preset"
+        )
+        self.apply_laptop_preset_button.setAccessibleDescription(
+            "Preview and apply recommended max-players=8, view-distance=8, simulation-distance=6."
+        )
+        self.apply_laptop_preset_button.clicked.connect(
+            self.laptop_preset_requested.emit
+        )
+
+        self.apply_tuning_button = QPushButton("Preview && Apply Tuning")
+        self.apply_tuning_button.setProperty("variant", "primary")
+        self.apply_tuning_button.setAccessibleName("Preview and apply server tuning")
+        self.apply_tuning_button.setAccessibleDescription(
+            "Review diff and confirm safe server.properties tuning changes."
+        )
+        self.apply_tuning_button.clicked.connect(self._emit_tuning_request)
+
+        tuning_actions.addWidget(self.apply_laptop_preset_button)
+        tuning_actions.addWidget(self.apply_tuning_button)
+        tuning_actions.addStretch()
+        tuning_card.body_layout.addLayout(tuning_actions)
+
+        self.tuning_status_label = QLabel(
+            "Restart required after applying server.properties changes."
+        )
+        self.tuning_status_label.setObjectName("muted")
+        self.tuning_status_label.setWordWrap(True)
+        tuning_card.body_layout.addWidget(self.tuning_status_label)
+        self.page_layout.addWidget(tuning_card)
+
+        self.pref_card = Card("APPLICATION PREFERENCES")
+        self.pref_form = QFormLayout()
+        form = self.pref_form
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(12)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -58,7 +300,7 @@ class SettingsPage(BasePage):
         self.theme_combo = QComboBox()
         self.theme_combo.setAccessibleName("Application theme")
         self.theme_combo.setAccessibleDescription(
-            "Select the dark color theme used across LeoWorld Control Center."
+            "Select the dark color theme used across Zephyr."
         )
         for key in VALID_THEMES:
             self.theme_combo.addItem(THEMES[key].label, key)
@@ -114,21 +356,21 @@ class SettingsPage(BasePage):
         form.addRow("Live Console Behavior", self.auto_follow_check)
         form.addRow("", self.wrap_lines_check)
         form.addRow("Owner Minecraft Username", self.owner_username_edit)
-        pref_card.body_layout.addLayout(form)
+        self.pref_card.body_layout.addLayout(form)
 
         actions = QHBoxLayout()
+        actions.addStretch()
         self.reset_button = QPushButton("Reset to Defaults")
         self.reset_button.setAccessibleName("Reset preferences to defaults")
         self.reset_button.setAccessibleDescription(
-            "Restore all local application preferences to their default values."
+            "Prompt for confirmation and restore all local application preferences to their default values."
         )
         self.reset_button.clicked.connect(self.reset_requested.emit)
         actions.addWidget(self.reset_button)
-        actions.addStretch()
-        pref_card.body_layout.addLayout(actions)
-        self.page_layout.addWidget(pref_card)
+        self.pref_card.body_layout.addLayout(actions)
+        self.page_layout.addWidget(self.pref_card)
 
-        perf_card = Card("PERFORMANCE MONITORING & OVERLOAD ALERTS")
+        self.perf_card = Card("PERFORMANCE MONITORING & OVERLOAD ALERTS")
         perf_form = QFormLayout()
         perf_form.setContentsMargins(0, 0, 0, 0)
         perf_form.setSpacing(12)
@@ -194,11 +436,12 @@ class SettingsPage(BasePage):
         perf_form.addRow("Memory Warning Threshold", self.mem_warn_combo)
         perf_form.addRow("Memory Critical Threshold", self.mem_crit_combo)
         perf_form.addRow("Sustained Overload Window", self.sustained_combo)
-        perf_card.body_layout.addLayout(perf_form)
-        self.page_layout.addWidget(perf_card)
+        self.perf_card.body_layout.addLayout(perf_form)
+        self.page_layout.addWidget(self.perf_card)
 
-        notif_card = Card("DESKTOP NOTIFICATIONS & SYSTEM TRAY")
-        notif_form = QFormLayout()
+        self.notif_card = Card("DESKTOP NOTIFICATIONS & SYSTEM TRAY")
+        self.notif_form = QFormLayout()
+        notif_form = self.notif_form
         notif_form.setContentsMargins(0, 0, 0, 0)
         notif_form.setSpacing(10)
         notif_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -284,12 +527,99 @@ class SettingsPage(BasePage):
         notif_form.addRow("", self.notify_low_disk_check)
         notif_form.addRow("", self.notify_exposure_check)
         notif_form.addRow("", self.notify_overload_check)
-        notif_card.body_layout.addLayout(notif_form)
-        self.page_layout.addWidget(notif_card)
+        self.notif_card.body_layout.addLayout(notif_form)
+        self.page_layout.addWidget(self.notif_card)
 
-        diag_card = Card("APPLICATION & DIAGNOSTICS")
+        self.runtime_card = Card("MANAGED JAVA RUNTIME & JVM TUNING")
+        self.runtime_form = QFormLayout()
+        self.runtime_form.setContentsMargins(0, 0, 0, 0)
+        self.runtime_form.setSpacing(10)
+        self.runtime_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.runtime_java_label = QLabel("Auto-detect pending")
+        self.runtime_java_label.setWordWrap(True)
+
+        self.runtime_jar_combo = QComboBox()
+        self.runtime_jar_combo.setEditable(True)
+        self.runtime_jar_combo.setAccessibleName("Managed server JAR")
+        self.runtime_jar_combo.setAccessibleDescription(
+            "Relative server JAR filename inside the active profile's directory."
+        )
+
+        self.runtime_min_ram_spin = QSpinBox()
+        self.runtime_min_ram_spin.setRange(512, 32768)
+        self.runtime_min_ram_spin.setSingleStep(512)
+        self.runtime_min_ram_spin.setSuffix(" MiB")
+        self.runtime_min_ram_spin.setAccessibleName("Managed server minimum RAM")
+        self.runtime_min_ram_spin.setAccessibleDescription(
+            "Initial JVM heap size (-Xms) in MiB."
+        )
+
+        self.runtime_max_ram_spin = QSpinBox()
+        self.runtime_max_ram_spin.setRange(512, 65536)
+        self.runtime_max_ram_spin.setSingleStep(512)
+        self.runtime_max_ram_spin.setSuffix(" MiB")
+        self.runtime_max_ram_spin.setAccessibleName("Managed server maximum RAM")
+        self.runtime_max_ram_spin.setAccessibleDescription(
+            "Maximum JVM heap size (-Xmx) in MiB."
+        )
+
+        self.runtime_preset_combo = QComboBox()
+        self.runtime_preset_combo.setAccessibleName("Managed server JVM preset")
+        self.runtime_preset_combo.setAccessibleDescription(
+            "Select Host+Play ZGC, Aikar G1GC, or Minimal JVM flags."
+        )
+        self.runtime_preset_combo.addItem("Host+Play ZGC (Recommended)", "host_play_zgc")
+        self.runtime_preset_combo.addItem("Aikar G1GC", "aikar_g1gc")
+        self.runtime_preset_combo.addItem("Minimal", "minimal")
+        self.runtime_preset_combo.currentIndexChanged.connect(self._update_jvm_preview)
+        self.runtime_min_ram_spin.valueChanged.connect(self._update_jvm_preview)
+        self.runtime_max_ram_spin.valueChanged.connect(self._update_jvm_preview)
+
+        self.runtime_smooth_priority_check = QCheckBox(
+            "Smooth gaming priority (let your game stay responsive)"
+        )
+        self.runtime_smooth_priority_check.setAccessibleName("Smooth gaming CPU priority")
+        self.runtime_smooth_priority_check.setAccessibleDescription(
+            "Run the managed Java server at nice priority 5 so the local game client stays smooth."
+        )
+        self.runtime_smooth_priority_check.toggled.connect(self._on_smooth_priority_toggled)
+
+        self.runtime_nice_spin = QSpinBox()
+        self.runtime_nice_spin.setRange(0, 19)
+        self.runtime_nice_spin.setAccessibleName("CPU nice priority")
+        self.runtime_nice_spin.setAccessibleDescription(
+            "Unprivileged Linux nice priority (0 normal, 5 recommended for Host+Play, 19 lowest)."
+        )
+
+        self.runtime_preview_label = QLabel("")
+        self.runtime_preview_label.setObjectName("muted")
+        self.runtime_preview_label.setWordWrap(True)
+
+        self.runtime_save_button = QPushButton("Save Runtime Settings")
+        self.runtime_save_button.setProperty("variant", "primary")
+        self.runtime_save_button.setAccessibleName("Save managed runtime settings")
+        self.runtime_save_button.setAccessibleDescription(
+            "Persist server JAR, RAM limits, JVM preset, and CPU priority to profiles.json."
+        )
+        self.runtime_save_button.clicked.connect(self._emit_runtime_profile)
+
+        self.runtime_form.addRow("Detected Java", self.runtime_java_label)
+        self.runtime_form.addRow("Server JAR", self.runtime_jar_combo)
+        self.runtime_form.addRow("Min RAM", self.runtime_min_ram_spin)
+        self.runtime_form.addRow("Max RAM", self.runtime_max_ram_spin)
+        self.runtime_form.addRow("JVM Preset", self.runtime_preset_combo)
+        self.runtime_form.addRow("Priority", self.runtime_smooth_priority_check)
+        self.runtime_form.addRow("CPU Nice (0-19)", self.runtime_nice_spin)
+        self.runtime_card.body_layout.addLayout(self.runtime_form)
+        self.runtime_card.body_layout.addWidget(self.runtime_preview_label)
+        self.runtime_card.body_layout.addWidget(self.runtime_save_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.runtime_card.hide()
+        self.page_layout.addWidget(self.runtime_card)
+
+        self.diag_card = Card("APPLICATION & DIAGNOSTICS")
         self.diag_kv = KeyValueGrid()
-        self.diag_kv.add_row("app", "Application", f"LeoWorld Control Center v{__version__}")
+        self.diag_kv.add_row("app", "Application", f"Zephyr v{__version__}")
         self.diag_kv.add_row("config", "Settings Storage", config_path or "—")
         self.diag_kv.add_row(
             "python",
@@ -312,9 +642,228 @@ class SettingsPage(BasePage):
             "Authentication Policy",
             "Never reads, stores, or logs server authentication secrets.",
         )
-        diag_card.body_layout.addWidget(self.diag_kv)
-        self.page_layout.addWidget(diag_card)
+        self.diag_card.body_layout.addWidget(self.diag_kv)
+        self.page_layout.addWidget(self.diag_card)
         self.page_layout.addStretch()
+
+        self.set_advanced_mode(False)
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        adv = bool(enabled)
+        self._advanced_mode = adv
+        self.perf_card.setVisible(adv)
+        self.diag_card.setVisible(adv)
+        self.runtime_form.setRowVisible(self.runtime_nice_spin, adv)
+        self.runtime_form.setRowVisible(self.runtime_smooth_priority_check, not adv)
+        self.runtime_preview_label.setVisible(adv)
+        self._update_jvm_preview()
+        for field in (self.log_limit_combo, self.auto_follow_check, self.wrap_lines_check):
+            self.pref_form.setRowVisible(field, adv)
+        self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
+
+        owner_label = self.pref_form.labelForField(self.owner_username_edit)
+        if adv:
+            self.keep_awake_check.setText(
+                "Keep host awake while server session is active (systemd-inhibit)"
+            )
+            self.backup_on_stop_check.setText(
+                "Trigger leoworld-backup.service automatically after server stops"
+            )
+            self.tuning_card.set_heading("HOST+PLAY SERVER TUNING (server.properties)")
+            self.tuning_note.setText(
+                "Changes show a diff preview, require confirmation, create a .pre-change backup, "
+                "and write atomically. server-ip and authentication files are never modified."
+            )
+            self.tuning_whitelist_check.setText("Require whitelist (white-list=true)")
+            self.tuning_enforce_wl_check.setText(
+                "Enforce whitelist immediately (enforce-whitelist=true)"
+            )
+            self.tuning_secure_profile_check.setText(
+                "Enforce Mojang signed chat (enforce-secure-profile=true)"
+            )
+            if owner_label is not None:
+                owner_label.setText("Owner Minecraft Username")
+            self.notifications_enabled_check.setText(
+                "Enable deduplicated KDE desktop notifications for critical alerts"
+            )
+            self.notify_server_crash_check.setText(
+                "Unexpected server stop or failed systemd state"
+            )
+            self.notify_exposure_check.setText(
+                "Tailscale Funnel or non-loopback LAN exposure alerts"
+            )
+            self.notify_overload_check.setText(
+                "Sustained CPU / memory overload incidents"
+            )
+        else:
+            self.keep_awake_check.setText("Keep PC awake while playing")
+            self.backup_on_stop_check.setText(
+                "Automatically back up world after stopping"
+            )
+            self.tuning_card.set_heading("WORLD & PERFORMANCE TUNING")
+            self.tuning_note.setText(
+                "Changes are previewed and backed up before saving. Restart the server after applying."
+            )
+            self.tuning_whitelist_check.setText(
+                "Friends-only mode (only listed friends can join)"
+            )
+            self.tuning_enforce_wl_check.setText("Kick unlisted players immediately")
+            self.tuning_secure_profile_check.setText(
+                "Allow offline/non-Mojang chat (disable secure profile)"
+            )
+            if owner_label is not None:
+                owner_label.setText("Your Minecraft Username")
+            self.notifications_enabled_check.setText(
+                "Enable desktop notifications for important alerts"
+            )
+            self.notify_server_crash_check.setText(
+                "Unexpected server stop or crash"
+            )
+            self.notify_exposure_check.setText(
+                "Public / LAN exposure safety warnings"
+            )
+            self.notify_overload_check.setText(
+                "High CPU or memory warnings"
+            )
+        self._sync_secure_profile_checkbox()
+
+    def set_active_profile(self, profile: ServerProfile, *, probe_java: bool = True) -> None:
+        """Show/populate managed runtime card only for managed_process profiles."""
+        from pathlib import Path
+
+        self._active_profile = profile
+        is_managed = profile.is_process_managed
+        self.runtime_card.setVisible(is_managed)
+        if not is_managed:
+            return
+
+        detected_jars = detect_server_jars(Path(profile.server_dir))
+        self.runtime_jar_combo.blockSignals(True)
+        self.runtime_jar_combo.clear()
+        for jar in detected_jars:
+            self.runtime_jar_combo.addItem(jar)
+        if profile.server_jar:
+            if profile.server_jar not in detected_jars:
+                self.runtime_jar_combo.addItem(profile.server_jar)
+            self.runtime_jar_combo.setCurrentText(profile.server_jar)
+        elif detected_jars:
+            self.runtime_jar_combo.setCurrentIndex(0)
+        self.runtime_jar_combo.blockSignals(False)
+
+        self.runtime_min_ram_spin.blockSignals(True)
+        self.runtime_max_ram_spin.blockSignals(True)
+        self.runtime_min_ram_spin.setValue(profile.min_ram_mib)
+        self.runtime_max_ram_spin.setValue(profile.max_ram_mib)
+        self.runtime_min_ram_spin.blockSignals(False)
+        self.runtime_max_ram_spin.blockSignals(False)
+
+        preset_idx = self.runtime_preset_combo.findData(profile.jvm_preset)
+        self.runtime_preset_combo.setCurrentIndex(preset_idx if preset_idx >= 0 else 0)
+
+        self.runtime_nice_spin.setValue(profile.cpu_nice)
+        self.runtime_smooth_priority_check.blockSignals(True)
+        self.runtime_smooth_priority_check.setChecked(profile.cpu_nice > 0)
+        self.runtime_smooth_priority_check.blockSignals(False)
+
+        if probe_java:
+            runtimes = discover_java_runtimes(configured_java_path=profile.java_path)
+            selected = select_java_runtime(
+                runtimes,
+                mc_version=profile.minecraft_version,
+                configured_path=profile.java_path,
+            )
+            if selected is not None:
+                self._detected_java_major = selected.major_version
+                self.runtime_java_label.setText(selected.display_label)
+            else:
+                self._detected_java_major = None
+                self.runtime_java_label.setText("No Java runtime detected")
+        else:
+            self._detected_java_major = None
+            self.runtime_java_label.setText("Auto-detect ready (runs on launch)")
+        self._update_jvm_preview()
+
+    def _on_smooth_priority_toggled(self, checked: bool) -> None:
+        self.runtime_nice_spin.setValue(5 if checked else 0)
+
+    def _update_jvm_preview(self) -> None:
+        if self._active_profile is None or not self._active_profile.is_process_managed:
+            return
+        min_ram = self.runtime_min_ram_spin.value()
+        max_ram = max(min_ram, self.runtime_max_ram_spin.value())
+        raw_preset = str(self.runtime_preset_combo.currentData() or "host_play_zgc")
+        preset: JvmPreset = (
+            "aikar_g1gc"
+            if raw_preset == "aikar_g1gc"
+            else ("minimal" if raw_preset == "minimal" else "host_play_zgc")
+        )
+        try:
+            preview_profile = ServerProfile.from_mapping({
+                **self._active_profile.to_dict(),
+                "min_ram_mib": min_ram,
+                "max_ram_mib": max_ram,
+                "jvm_preset": preset,
+            })
+            args, note = describe_jvm_args(preview_profile, self._detected_java_major)
+        except ValueError as exc:
+            self.runtime_preview_label.setText(str(exc))
+            return
+        self.runtime_preview_label.setText(f"{note}\nFlags: {' '.join(args)}")
+
+    def _emit_runtime_profile(self) -> None:
+        if self._active_profile is None or not self._active_profile.is_process_managed:
+            return
+        min_ram = self.runtime_min_ram_spin.value()
+        max_ram = self.runtime_max_ram_spin.value()
+        if max_ram < min_ram:
+            self.show_saved_feedback("Max RAM must be greater than or equal to Min RAM.", "danger")
+            return
+        try:
+            jar = validate_server_jar(self.runtime_jar_combo.currentText())
+            raw_preset = str(self.runtime_preset_combo.currentData() or "host_play_zgc")
+            nice_val = (
+                self.runtime_nice_spin.value()
+                if getattr(self, "_advanced_mode", False)
+                else (5 if self.runtime_smooth_priority_check.isChecked() else 0)
+            )
+            updated = ServerProfile.from_mapping({
+                **self._active_profile.to_dict(),
+                "server_jar": jar,
+                "min_ram_mib": min_ram,
+                "max_ram_mib": max_ram,
+                "jvm_preset": raw_preset,
+                "cpu_nice": nice_val,
+            })
+        except ValueError as exc:
+            self.show_saved_feedback(str(exc), "danger")
+            return
+        self._active_profile = updated
+        self.runtime_profile_updated.emit(updated)
+
+    def _sync_secure_profile_checkbox(self) -> None:
+        self.tuning_secure_profile_check.blockSignals(True)
+        try:
+            adv = getattr(self, "_advanced_mode", False)
+            # Advanced checkbox directly represents enforce-secure-profile=true.
+            # Simple checkbox represents "Allow offline/non-Mojang chat" (inverse).
+            self.tuning_secure_profile_check.setChecked(
+                self._secure_profile_value if adv else (not self._secure_profile_value)
+            )
+        finally:
+            self.tuning_secure_profile_check.blockSignals(False)
+        self._update_secure_profile_warning()
+
+    def _on_secure_profile_toggled(self, checked: bool) -> None:
+        adv = getattr(self, "_advanced_mode", False)
+        self._secure_profile_value = bool(checked) if adv else (not bool(checked))
+        self._update_secure_profile_warning()
+
+    def _update_secure_profile_warning(self) -> None:
+        show_warn = (
+            self._secure_profile_online_mode is False
+            and self._secure_profile_value is True
+        )
+        self.tuning_secure_profile_warning.setVisible(show_warn)
 
     def load_settings(self, settings: AppSettings) -> None:
         self._updating_widgets = True
@@ -336,6 +885,10 @@ class SettingsPage(BasePage):
             self.owner_username_edit.setText(settings.owner_minecraft_username)
 
             for combo, val in (
+                (self.ui_mode_combo, settings.ui_mode),
+                (self.hardware_profile_combo, settings.hardware_profile),
+                (self.host_ram_warn_combo, settings.host_ram_warn_gib),
+                (self.auto_stop_empty_combo, settings.auto_stop_empty_minutes),
                 (self.perf_limit_combo, settings.perf_history_max_samples),
                 (self.cpu_warn_combo, settings.perf_cpu_warn_percent),
                 (self.cpu_crit_combo, settings.perf_cpu_crit_percent),
@@ -348,6 +901,8 @@ class SettingsPage(BasePage):
                 if c_idx >= 0:
                     combo.setCurrentIndex(c_idx)
 
+            self.keep_awake_check.setChecked(settings.keep_awake_during_session)
+            self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
             self.notifications_enabled_check.setChecked(settings.notifications_enabled)
             self.tray_icon_enabled_check.setChecked(settings.tray_icon_enabled)
             self.notify_server_crash_check.setChecked(settings.notify_server_crash)
@@ -365,11 +920,69 @@ class SettingsPage(BasePage):
         self.status_banner.set_message(message, tone)
         self.status_banner.show()
 
+    def update_server_config(self, config: ServerConfigInfo) -> None:
+        if not config.exists:
+            self.tuning_status_label.setText(
+                "server.properties not found; safe tuning controls require an existing server directory."
+            )
+            return
+        if config.max_players.isdigit():
+            val = max(MIN_MAX_PLAYERS, min(int(config.max_players), MAX_MAX_PLAYERS))
+            self.tuning_max_players_spin.setValue(val)
+        if config.view_distance.isdigit():
+            val = max(MIN_VIEW_DISTANCE, min(int(config.view_distance), MAX_VIEW_DISTANCE))
+            self.tuning_view_dist_spin.setValue(val)
+        if config.simulation_distance.isdigit():
+            val = max(
+                MIN_SIMULATION_DISTANCE,
+                min(int(config.simulation_distance), MAX_SIMULATION_DISTANCE),
+            )
+            self.tuning_sim_dist_spin.setValue(val)
+        if config.difficulty:
+            idx = self.tuning_difficulty_combo.findData(config.difficulty.strip().lower())
+            if idx >= 0:
+                self.tuning_difficulty_combo.setCurrentIndex(idx)
+        if config.whitelist is not None:
+            self.tuning_whitelist_check.setChecked(config.whitelist)
+        if config.enforce_whitelist is not None:
+            self.tuning_enforce_wl_check.setChecked(config.enforce_whitelist)
+        self._secure_profile_online_mode = config.online_mode
+        if config.enforce_secure_profile is not None:
+            self._secure_profile_value = config.enforce_secure_profile
+        self._sync_secure_profile_checkbox()
+        self.tuning_status_label.setText(
+            "Current values loaded from server.properties. Restart required after applying changes."
+            if getattr(self, "_advanced_mode", False)
+            else "Restart server after saving for changes to take effect."
+        )
+
+    def _emit_tuning_request(self) -> None:
+        tuning = SafeServerTuning(
+            max_players=self.tuning_max_players_spin.value(),
+            view_distance=self.tuning_view_dist_spin.value(),
+            simulation_distance=self.tuning_sim_dist_spin.value(),
+            difficulty=str(self.tuning_difficulty_combo.currentData() or "normal"),
+            white_list=self.tuning_whitelist_check.isChecked(),
+            enforce_whitelist=self.tuning_enforce_wl_check.isChecked(),
+            enforce_secure_profile=self._secure_profile_value,
+        )
+        self.tuning_apply_requested.emit(tuning)
+
     def _emit_settings(self) -> None:
         if self._updating_widgets:
             return
         settings = AppSettings.from_mapping({
             "theme": str(self.theme_combo.currentData() or "obsidian"),
+            "ui_mode": str(self.ui_mode_combo.currentData() or "simple"),
+            "hardware_profile": str(
+                self.hardware_profile_combo.currentData() or "laptop_host_play"
+            ),
+            "host_ram_warn_gib": int(self.host_ram_warn_combo.currentData() or 4),
+            "keep_awake_during_session": self.keep_awake_check.isChecked(),
+            "auto_stop_empty_minutes": int(
+                self.auto_stop_empty_combo.currentData() or 0
+            ),
+            "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),
             "log_auto_follow": self.auto_follow_check.isChecked(),

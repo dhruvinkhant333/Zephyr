@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGridLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
     QTableWidget,
@@ -41,11 +42,27 @@ def verification_label_and_tone(
     }.get(state, ("Unknown", "neutral"))
 
 
+def compact_verification_note(ver: BackupVerificationResult) -> str:
+    """Return a concise table-friendly summary while full detail stays in the tooltip."""
+    if ver.state == BackupVerificationState.VERIFIED_STRUCTURE:
+        if "dimensions/" in ver.summary or "dimensions/" in ver.region_status:
+            return "Verified (26.x layout)"
+        if ver.layout_type == "world_only":
+            return "Verified (world-only)"
+        return "Verified (classic)"
+    if ver.state == BackupVerificationState.INCOMPLETE:
+        return "Incomplete — see details"
+    if ver.state == BackupVerificationState.UNREADABLE:
+        return "Unreadable — see details"
+    return "Pending verification"
+
+
 class BackupsPage(BasePage):
     """Read-only status, inventory, and structural verification for LeoWorld backups."""
 
     refresh_requested = Signal()
     verify_requested = Signal()
+    backup_now_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -56,6 +73,16 @@ class BackupsPage(BasePage):
 
         self._entries: tuple[BackupEntry, ...] = ()
         self._verifications: dict[str, BackupVerificationResult] = {}
+
+        self.backup_now_button = QPushButton("Back Up Now")
+        self.backup_now_button.setProperty("variant", "primary")
+        self.backup_now_button.setEnabled(False)
+        self.backup_now_button.setAccessibleName("Back up server now")
+        self.backup_now_button.setAccessibleDescription(
+            "Create a non-destructive backup snapshot when the server is stopped and port is free."
+        )
+        self.backup_now_button.clicked.connect(self.backup_now_requested.emit)
+        self.header.add_action(self.backup_now_button)
 
         self.verify_button = QPushButton("Verify Snapshots")
         self.verify_button.setAccessibleName("Verify backup snapshots")
@@ -73,13 +100,13 @@ class BackupsPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        notice = InfoBanner(
+        self.notice_banner = InfoBanner(
             "Read-only inspection: uses existing `leoworld-backup.timer` and `leoworld-backup.service`. "
             "Retention (7 daily, 4 weekly) is never modified, no backups are triggered or deleted, and "
             "verified structure does not guarantee live world bootability.",
             "info",
         )
-        self.page_layout.addWidget(notice)
+        self.page_layout.addWidget(self.notice_banner)
 
         top_grid = QGridLayout()
         top_grid.setSpacing(16)
@@ -157,6 +184,14 @@ class BackupsPage(BasePage):
         self.table.setAccessibleDescription(
             "Read-only list of discovered backup snapshots; select a row to view structural checks."
         )
+        inv_hdr = self.table.horizontalHeader()
+        inv_hdr.setMinimumSectionSize(84)
+        inv_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        inv_hdr.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.setMinimumHeight(210)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.inventory_card.body_layout.addWidget(self.table)
@@ -192,6 +227,14 @@ class BackupsPage(BasePage):
         self.runs_table.setMinimumHeight(170)
         self.runs_card.body_layout.addWidget(self.runs_table)
         self.page_layout.addWidget(self.runs_card)
+
+        self.set_advanced_mode(False)
+
+    def set_advanced_mode(self, enabled: bool) -> None:
+        adv = bool(enabled)
+        self.notice_banner.setVisible(adv)
+        self.timer_card.setVisible(adv)
+        self.service_card.setVisible(adv)
 
     def update_timer(self, timer: BackupTimerStatus) -> None:
         self.timer_badge.set_state(
@@ -303,12 +346,16 @@ class BackupsPage(BasePage):
             ver = self._verifications.get(entry.path)
             if ver is not None:
                 v_label, _tone = verification_label_and_tone(ver.state)
-                notes = ver.summary
+                notes = compact_verification_note(ver)
+                tooltip = ver.summary
             else:
                 v_label = "level.dat present" if entry.has_world_level else "Not verified"
-                notes = "Click Verify Snapshots to inspect full structure"
+                notes = "Pending verification"
+                tooltip = "Click Verify Snapshots to inspect full structure"
             self.table.setItem(row, 4, QTableWidgetItem(v_label))
-            self.table.setItem(row, 5, QTableWidgetItem(notes))
+            notes_item = QTableWidgetItem(notes)
+            notes_item.setToolTip(tooltip)
+            self.table.setItem(row, 5, notes_item)
 
         if self._entries:
             target_row = current_row if 0 <= current_row < len(self._entries) else 0
@@ -357,3 +404,9 @@ class BackupsPage(BasePage):
             f"whitelist: {ver.whitelist_status} · ops: {ver.ops_status}",
         )
         self.verify_kv.set_value("auth", ver.auth_metadata_status)
+
+    def set_backup_now_enabled(self, enabled: bool, reason: str = "") -> None:
+        self.backup_now_button.setEnabled(bool(enabled))
+        self.backup_now_button.setToolTip(
+            reason or ("Create a non-destructive backup snapshot now." if enabled else "Stop the server and free the port before backing up.")
+        )

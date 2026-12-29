@@ -1,8 +1,8 @@
 import builtins
 import json
+from pathlib import Path
 import threading
 import time
-from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
@@ -610,3 +610,38 @@ def test_async_backup_verification_rapid_calls_empty_and_shutdown(
     monkeypatch.setattr(win.backup_verifier, "cleanup", cleanup_spy)
     assert win.close() is True
     cleanup_spy.assert_called_once()
+
+
+def test_minecraft_26x_dimensions_overworld_region_verified_and_symlink_guarded(tmp_path):
+    import os
+
+    # Modern Minecraft 26.x layout: world/dimensions/minecraft/overworld/region/*.mca
+    snap = tmp_path / "20261229-120000"
+    srv = snap / "server"
+    modern_region = srv / "world" / "dimensions" / "minecraft" / "overworld" / "region"
+    modern_region.mkdir(parents=True)
+    (srv / "world" / "level.dat").write_bytes(b"nbt-data")
+    (modern_region / "r.0.0.mca").write_bytes(b"\x01" * 2048)
+    (srv / "server.properties").write_text("server-ip=127.0.0.1\n", encoding="utf-8")
+    (srv / "config").mkdir(parents=True)
+    (srv / "config" / "offline-utils-auth.json").write_text("{}", encoding="utf-8")
+
+    result = verify_backup_snapshot(snap)
+    assert result.state == BackupVerificationState.VERIFIED_STRUCTURE
+    assert result.region_file_count == 1
+    assert "dimensions/minecraft/overworld/region" in result.summary
+
+    # Symlink escape in modern region path is still refused
+    outside = tmp_path / "outside_region"
+    outside.mkdir()
+    (outside / "r.0.0.mca").write_bytes(b"\x02" * 1024)
+    evil = tmp_path / "20261229-120100"
+    evil_overworld = evil / "server" / "world" / "dimensions" / "minecraft" / "overworld"
+    evil_overworld.mkdir(parents=True)
+    (evil / "server" / "world" / "level.dat").write_bytes(b"nbt")
+    (evil / "server" / "server.properties").write_text("server-ip=127.0.0.1\n", encoding="utf-8")
+    os.symlink(outside, evil_overworld / "region")
+
+    evil_res = verify_backup_snapshot(evil)
+    assert evil_res.state == BackupVerificationState.UNREADABLE
+    assert any("symlink" in issue.lower() for issue in evil_res.issues)

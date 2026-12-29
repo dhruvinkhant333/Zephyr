@@ -57,6 +57,9 @@ def test_offline_mode_warning_shown_and_distinguishes_tailscale(tmp_path):
     )
     window.update_server_config(offline_cfg)
 
+    # Long offline-mode banner on Overview is hidden in Simple Mode, shown in Advanced Mode
+    assert window.overview_page.auth_banner.isHidden() is True
+    window.sidebar.advanced_mode_toggle.setChecked(True)
     assert window.overview_page.auth_banner.isHidden() is False
     assert window.server_page.auth_banner.isHidden() is False
     assert window.network_page.auth_banner.isHidden() is False

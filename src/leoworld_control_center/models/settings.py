@@ -1,7 +1,16 @@
-import re
 from dataclasses import dataclass
+import re
+
 
 VALID_THEMES = ("obsidian", "slate")
+VALID_UI_MODES = ("simple", "advanced")
+VALID_HARDWARE_PROFILES = ("laptop_host_play", "dedicated_high_spec")
+HARDWARE_PROFILE_LABELS: dict[str, str] = {
+    "laptop_host_play": "Host+Play Laptop (5-8 Players)",
+    "dedicated_high_spec": "Dedicated / High-Spec",
+}
+VALID_HOST_RAM_WARN_GIB = (2, 3, 4, 6, 8)
+VALID_AUTO_STOP_EMPTY_MINUTES = (0, 15, 20, 30, 45, 60)
 VALID_REFRESH_INTERVALS = (5, 10, 15, 30, 60)
 VALID_LOG_LIMITS = (200, 500, 1000, 2000)
 VALID_PERF_HISTORY_LIMITS = (120, 360, 720, 1440)
@@ -20,6 +29,12 @@ class AppSettings:
     """Validated local application preferences (no secrets)."""
 
     theme: str = "obsidian"
+    ui_mode: str = "simple"
+    hardware_profile: str = "laptop_host_play"
+    host_ram_warn_gib: int = 4
+    keep_awake_during_session: bool = True
+    auto_stop_empty_minutes: int = 0
+    backup_on_stop_enabled: bool = False
     refresh_interval_seconds: int = 5
     log_history_lines: int = 500
     log_auto_follow: bool = True
@@ -45,6 +60,30 @@ class AppSettings:
         theme = raw.get("theme", "obsidian")
         if theme not in VALID_THEMES:
             theme = "obsidian"
+
+        ui_mode = raw.get("ui_mode", "simple")
+        if ui_mode not in VALID_UI_MODES:
+            ui_mode = "simple"
+
+        hardware_profile = raw.get("hardware_profile", "laptop_host_play")
+        if hardware_profile not in VALID_HARDWARE_PROFILES:
+            hardware_profile = "laptop_host_play"
+
+        host_ram_warn = raw.get("host_ram_warn_gib", 4)
+        if (
+            not isinstance(host_ram_warn, int)
+            or isinstance(host_ram_warn, bool)
+            or host_ram_warn not in VALID_HOST_RAM_WARN_GIB
+        ):
+            host_ram_warn = 4
+
+        auto_stop_empty = raw.get("auto_stop_empty_minutes", 0)
+        if (
+            not isinstance(auto_stop_empty, int)
+            or isinstance(auto_stop_empty, bool)
+            or auto_stop_empty not in VALID_AUTO_STOP_EMPTY_MINUTES
+        ):
+            auto_stop_empty = 0
 
         refresh = raw.get("refresh_interval_seconds", 5)
         if not isinstance(refresh, int) or isinstance(refresh, bool) or refresh not in VALID_REFRESH_INTERVALS:
@@ -117,6 +156,12 @@ class AppSettings:
 
         return cls(
             theme=theme,
+            ui_mode=ui_mode,
+            hardware_profile=hardware_profile,
+            host_ram_warn_gib=host_ram_warn,
+            keep_awake_during_session=_bool_pref("keep_awake_during_session", True),
+            auto_stop_empty_minutes=auto_stop_empty,
+            backup_on_stop_enabled=_bool_pref("backup_on_stop_enabled", False),
             refresh_interval_seconds=refresh,
             log_history_lines=log_lines,
             log_auto_follow=auto_follow,
@@ -141,6 +186,12 @@ class AppSettings:
     def to_dict(self) -> dict[str, object]:
         return {
             "theme": self.theme,
+            "ui_mode": self.ui_mode,
+            "hardware_profile": self.hardware_profile,
+            "host_ram_warn_gib": self.host_ram_warn_gib,
+            "keep_awake_during_session": self.keep_awake_during_session,
+            "auto_stop_empty_minutes": self.auto_stop_empty_minutes,
+            "backup_on_stop_enabled": self.backup_on_stop_enabled,
             "refresh_interval_seconds": self.refresh_interval_seconds,
             "log_history_lines": self.log_history_lines,
             "log_auto_follow": self.log_auto_follow,

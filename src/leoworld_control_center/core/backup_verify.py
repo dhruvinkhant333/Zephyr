@@ -1,9 +1,9 @@
 import json
 import os
+from pathlib import Path
 import shlex
 import stat
 import threading
-from pathlib import Path
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
@@ -462,7 +462,15 @@ def _detect_layout(
 
     lvl = snapshot_dir / "level.dat"
     reg = snapshot_dir / "region"
-    if lvl.exists() or lvl.is_symlink() or reg.is_dir() or reg.is_symlink():
+    modern_reg = snapshot_dir / "dimensions" / "minecraft" / "overworld" / "region"
+    if (
+        lvl.exists()
+        or lvl.is_symlink()
+        or reg.is_dir()
+        or reg.is_symlink()
+        or modern_reg.is_dir()
+        or modern_reg.is_symlink()
+    ):
         return "world_only", None, snapshot_dir
 
     return "unknown", None, None
@@ -554,14 +562,28 @@ def verify_backup_snapshot(
     elif not level_ok:
         issues.append(f"world/level.dat: {level_status}")
 
+    classic_region = world_root / "region"
+    modern_region = world_root / "dimensions" / "minecraft" / "overworld" / "region"
+    region_label = "world/region/"
     region_status, region_count, region_ok, region_unreadable = _check_region_dir(
-        snapshot_dir, world_root / "region"
+        snapshot_dir, classic_region
     )
+    if region_status == "missing" and not region_unreadable:
+        m_status, m_count, m_ok, m_unreadable = _check_region_dir(
+            snapshot_dir, modern_region
+        )
+        if m_status != "missing" or m_unreadable:
+            region_status = m_status
+            region_count = m_count
+            region_ok = m_ok
+            region_unreadable = m_unreadable
+            region_label = "world/dimensions/minecraft/overworld/region/"
+
     if region_unreadable:
         unreadable_found = True
-        issues.append(f"world/region/: {region_status}")
+        issues.append(f"{region_label}: {region_status}")
     elif not region_ok:
-        issues.append(f"world/region/: {region_status}")
+        issues.append(f"{region_label}: {region_status}")
 
     props_status = "n/a (world-only snapshot)"
     wl_status = "n/a (world-only snapshot)"
@@ -620,14 +642,19 @@ def verify_backup_snapshot(
         summary = "Incomplete: " + "; ".join(issues)
     else:
         state = BackupVerificationState.VERIFIED_STRUCTURE
+        reg_summary = (
+            "dimensions/minecraft/overworld/region/*.mca"
+            if "dimensions/" in region_label
+            else "region/*.mca"
+        )
         if server_root is not None:
             summary = (
-                "Verified structure (level.dat, region/*.mca, server.properties, and metadata present; "
+                f"Verified structure (level.dat, {reg_summary}, server.properties, and metadata present; "
                 "not a live boot/restorability guarantee)."
             )
         else:
             summary = (
-                "Verified world-only structure (level.dat and region/*.mca present; "
+                f"Verified world-only structure (level.dat and {reg_summary} present; "
                 "server configs excluded)."
             )
 
@@ -654,6 +681,9 @@ def build_manual_recovery_instructions(
     entry: BackupEntry | None,
     verification: BackupVerificationResult | None,
     target_dir: Path,
+    *,
+    unit_name: str = "leoworld-26.4.service",
+    port: int = 25565,
 ) -> str:
     """Generate safe non-destructive manual CLI recovery steps for the owner."""
     if entry is None:
@@ -680,11 +710,32 @@ def build_manual_recovery_instructions(
     src_q = shlex.quote(src_raw)
     dest_q = shlex.quote(dest_raw)
     dest_backup_prefix_q = shlex.quote(f"{dest_raw}.pre-restore-")
+    safe_port = int(port) if isinstance(port, int) and 1 <= port <= 65535 else 25565
+    unit_text = (unit_name or "").strip()
+
+    if unit_text:
+        unit_q = shlex.quote(unit_text)
+        stop_lines = [
+            f"# 1. Stop Minecraft safely and confirm port {safe_port} is free:",
+            f"systemctl --user stop {unit_q}",
+            f"ss -H -ltn 'sport = :{safe_port}'",
+        ]
+        start_lines = [
+            "# 5. Start Minecraft and verify logs:",
+            f"systemctl --user start {unit_q}",
+            f"journalctl --user -u {unit_q} -n 50 --no-pager",
+        ]
+    else:
+        stop_lines = [
+            f"# 1. Stop Minecraft safely and confirm port {safe_port} is free:",
+            f"ss -H -ltn 'sport = :{safe_port}'",
+        ]
+        start_lines = [
+            "# 5. Start your Minecraft server process manually and verify logs.",
+        ]
 
     return "\n".join([
-        "# 1. Stop Minecraft safely and confirm port 25565 is free:",
-        "systemctl --user stop leoworld-26.4.service",
-        "ss -H -ltn 'sport = :25565'",
+        *stop_lines,
         "",
         "# 2. Preserve existing destination if present (NEVER overwrite in place):",
         'STAMP="$(date +%Y%m%d-%H%M%S)"',
@@ -696,9 +747,7 @@ def build_manual_recovery_instructions(
         "# 4. Verify world level.dat matches before restarting:",
         cmp_line,
         "",
-        "# 5. Start Minecraft and verify logs:",
-        "systemctl --user start leoworld-26.4.service",
-        "journalctl --user -u leoworld-26.4.service -n 50 --no-pager",
+        *start_lines,
     ])
 
 
@@ -711,9 +760,13 @@ def assess_restore_preflight(
     target_dir: Path | None = None,
     manual_steps_acknowledged: bool = False,
     dest_available_bytes: int | None = None,
+    unit_name: str = "leoworld-26.4.service",
+    port: int = 25565,
 ) -> RestorePreflightReport:
     """Produce a read-only restore readiness checklist without touching any files."""
     dest_dir = Path(target_dir) if target_dir is not None else DEFAULT_SERVER_DIR
+    safe_port = int(port) if isinstance(port, int) and 1 <= port <= 65535 else 25565
+    unit_label = (unit_name or "").strip() or "the server process"
     if entry is None:
         return RestorePreflightReport(
             target_dir=str(dest_dir),
@@ -772,7 +825,7 @@ def assess_restore_preflight(
                 key="server_stopped",
                 label="Minecraft Service Stopped",
                 status="warning",
-                detail="Systemd service state is unknown; verify leoworld-26.4.service is inactive before recovery.",
+                detail=f"Service state is unknown; verify {unit_label} is inactive before recovery.",
             )
         )
     elif server_status.is_active or server_status.active_state in {
@@ -801,33 +854,33 @@ def assess_restore_preflight(
             )
         )
 
-    # 3. Port 25565 free
+    # 3. Server port free
     if network_status is None or network_status.server_listening is None:
         checks.append(
             RestoreCheckItem(
                 key="port_25565_free",
-                label="Port 25565 Free",
+                label=f"Port {safe_port} Free",
                 status="warning",
-                detail="Unable to inspect local port 25565 listener via ss.",
+                detail=f"Unable to inspect local port {safe_port} listener via ss.",
             )
         )
     elif network_status.server_listening is True:
-        binds = ", ".join(network_status.server_bind_addresses) or "25565"
+        binds = ", ".join(network_status.server_bind_addresses) or str(safe_port)
         checks.append(
             RestoreCheckItem(
                 key="port_25565_free",
-                label="Port 25565 Free",
+                label=f"Port {safe_port} Free",
                 status="blocked",
-                detail=f"Port 25565 has an active listener ({binds}); restore cannot proceed safely.",
+                detail=f"Port {safe_port} has an active listener ({binds}); restore cannot proceed safely.",
             )
         )
     else:
         checks.append(
             RestoreCheckItem(
                 key="port_25565_free",
-                label="Port 25565 Free",
+                label=f"Port {safe_port} Free",
                 status="pass",
-                detail="No active process is listening on port 25565.",
+                detail=f"No active process is listening on port {safe_port}.",
             )
         )
 
@@ -1028,7 +1081,11 @@ def assess_restore_preflight(
         available_bytes=effective_available,
         checks=tuple(checks),
         manual_instructions=build_manual_recovery_instructions(
-            entry, verification, dest_dir
+            entry,
+            verification,
+            dest_dir,
+            unit_name=unit_name,
+            port=safe_port,
         ),
     )
 

@@ -57,6 +57,7 @@ class Card(QFrame):
         self.body_layout.setContentsMargins(20, 18, 20, 18)
         self.body_layout.setSpacing(12)
 
+        self.heading_label: QLabel | None = None
         if heading or accessory is not None:
             header_row = QHBoxLayout()
             header_row.setContentsMargins(0, 0, 0, 0)
@@ -65,6 +66,7 @@ class Card(QFrame):
             if heading:
                 heading_label = QLabel(heading)
                 heading_label.setObjectName("cardHeading")
+                self.heading_label = heading_label
                 header_row.addWidget(heading_label)
 
             header_row.addStretch()
@@ -73,6 +75,10 @@ class Card(QFrame):
                 header_row.addWidget(accessory)
 
             self.body_layout.addLayout(header_row)
+
+    def set_heading(self, text: str) -> None:
+        if self.heading_label is not None:
+            self.heading_label.setText(text)
 
 
 class MetricTile(QFrame):
@@ -157,6 +163,7 @@ class KeyValueGrid(QWidget):
         self._layout.setVerticalSpacing(8)
         self._layout.setColumnStretch(1, 1)
         self._values: dict[str, QLabel] = {}
+        self._key_labels: dict[str, QLabel] = {}
         self._row_count = 0
 
     def add_row(self, key: str, label_text: str, initial: str = "—") -> QLabel:
@@ -175,6 +182,7 @@ class KeyValueGrid(QWidget):
 
         self._layout.addWidget(key_label, self._row_count, 0)
         self._layout.addWidget(val_label, self._row_count, 1)
+        self._key_labels[key] = key_label
         self._values[key] = val_label
         self._row_count += 1
         return val_label
@@ -182,6 +190,16 @@ class KeyValueGrid(QWidget):
     def set_value(self, key: str, value: str) -> None:
         if key in self._values:
             self._values[key].setText(value or "—")
+
+    def set_label(self, key: str, label_text: str) -> None:
+        if key in self._key_labels:
+            self._key_labels[key].setText(label_text)
+
+    def set_row_visible(self, key: str, visible: bool) -> None:
+        if key in self._key_labels:
+            self._key_labels[key].setVisible(visible)
+        if key in self._values:
+            self._values[key].setVisible(visible)
 
 
 class PageHeader(QWidget):

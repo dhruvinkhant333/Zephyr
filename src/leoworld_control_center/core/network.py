@@ -138,10 +138,8 @@ def assess_remote_reachability(
     if hosts and all(_is_loopback_host(host) for host in hosts):
         return (
             False,
-            (
-                "Bound to loopback only (127.0.0.1); local connections work, "
-                "but remote Tailscale peers cannot reach port 25565 directly."
-            ),
+            "Bound to loopback only (127.0.0.1); local connections work, "
+            "but remote Tailscale peers cannot reach port 25565 directly.",
         )
 
     if any(
@@ -151,10 +149,8 @@ def assess_remote_reachability(
         if tailscale_running:
             return (
                 True,
-                (
-                    "Listening on non-loopback interface; remote Tailscale reachability "
-                    "depends on firewall rules and tailnet ACLs."
-                ),
+                "Listening on non-loopback interface; remote Tailscale reachability "
+                "depends on firewall rules and tailnet ACLs.",
             )
         return (
             False,
@@ -415,8 +411,9 @@ def port_allowed_by_firewalld(
             continue
         if "-" in port_part:
             start_s, end_s = port_part.split("-", 1)
-            if start_s.isdigit() and end_s.isdigit() and int(start_s) <= port <= int(end_s):
-                return True
+            if start_s.isdigit() and end_s.isdigit():
+                if int(start_s) <= port <= int(end_s):
+                    return True
         elif port_part.isdigit() and int(port_part) == port:
             return True
     return False
@@ -430,7 +427,7 @@ def parse_firewalld_zones(output: str) -> tuple[str, str]:
     zones: list[str] = []
     current_zone = ""
     for line in lines:
-        if line.startswith(("interfaces:", "sources:")):
+        if line.startswith("interfaces:") or line.startswith("sources:"):
             if current_zone:
                 detail = line.split(":", 1)[1].strip()
                 zones.append(f"{current_zone} ({detail})" if detail else current_zone)
@@ -449,10 +446,29 @@ class NetworkService(QObject):
 
     network_received = Signal(object)
 
-    def __init__(self, parent: QObject | None = None):
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        minecraft_port: int = MINECRAFT_PORT,
+    ):
         super().__init__(parent)
         self._runner = AsyncCommandRunner(self)
         self._in_flight = False
+        self._minecraft_port = MINECRAFT_PORT
+        self.set_minecraft_port(minecraft_port)
+
+    @property
+    def minecraft_port(self) -> int:
+        return self._minecraft_port
+
+    def set_minecraft_port(self, port: int) -> None:
+        if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+            raise ValueError(f"Invalid Minecraft port: {port!r}")
+        if port != self._minecraft_port:
+            self._runner.terminate_all()
+            self._in_flight = False
+        self._minecraft_port = port
 
     @property
     def has_running_processes(self) -> bool:
@@ -531,7 +547,7 @@ class NetworkService(QObject):
             if installed and running:
                 if serve_res and serve_res.succeeded:
                     serve_status = parse_tailscale_serve_status(
-                        serve_res.stdout, MINECRAFT_PORT
+                        serve_res.stdout, self._minecraft_port
                     )
                     serve_configured = serve_status.configured
                     serve_summary = serve_status.summary
@@ -619,7 +635,7 @@ class NetworkService(QObject):
                 peers=ts_data.get("peers", ()),  # type: ignore[arg-type]
                 server_listening=listening,
                 server_bind_addresses=bind_addrs,
-                server_port=MINECRAFT_PORT,
+                server_port=self._minecraft_port,
                 remote_tailscale_reachable=remote_reachable,
                 reachability_summary=reachability_summary,
                 tailscale_serve_configured=serve_configured,
@@ -642,7 +658,7 @@ class NetworkService(QObject):
         self._runner.run("tailscale", ["version"], on_result("version"))
         self._runner.run("tailscale", ["status", "--json"], on_result("status"))
         self._runner.run(
-            "ss", ["-H", "-ltn", f"sport = :{MINECRAFT_PORT}"], on_result("ss")
+            "ss", ["-H", "-ltn", f"sport = :{self._minecraft_port}"], on_result("ss")
         )
         self._runner.run("tailscale", ["serve", "status", "--json"], on_result("serve"))
         self._runner.run("firewall-cmd", ["--get-active-zones"], on_result("fw"))

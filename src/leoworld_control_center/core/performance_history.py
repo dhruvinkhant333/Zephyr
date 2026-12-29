@@ -1,10 +1,10 @@
+from datetime import datetime
 import json
 import os
+from pathlib import Path
 import tempfile
 import time
-from collections.abc import Callable
-from datetime import datetime
-from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QObject, QStandardPaths, Signal
 
@@ -30,6 +30,7 @@ MAX_INCIDENTS = 50
 MAX_JOURNAL_WARNINGS = 15
 MAX_HISTORY_FILE_BYTES = 2 * 1024 * 1024
 MIN_CPU_SAMPLE_INTERVAL_SEC = 0.25
+DEFAULT_FLUSH_INTERVAL_SEC = 60.0
 
 
 def default_performance_history_path() -> Path:
@@ -125,6 +126,7 @@ class PerformanceHistoryService(QObject):
         history_path: Path | None = None,
         thresholds: PerformanceThresholds | None = None,
         max_samples: int = 360,
+        flush_interval_seconds: float = DEFAULT_FLUSH_INTERVAL_SEC,
         clock: Callable[[], float] | None = None,
         now_fn: Callable[[], datetime] | None = None,
         parent: QObject | None = None,
@@ -137,6 +139,7 @@ class PerformanceHistoryService(QObject):
         )
         self._thresholds = thresholds or PerformanceThresholds()
         self._max_samples = max(10, min(int(max_samples), 5000))
+        self._flush_interval_seconds = max(0.0, float(flush_interval_seconds))
         self._clock = clock or time.monotonic
         self._now_fn = now_fn or datetime.now
 
@@ -146,6 +149,8 @@ class PerformanceHistoryService(QObject):
         self._journal_warnings: list[str] = []
         self._server_paused: bool | None = None
         self._persistence_error: str = ""
+        self._dirty: bool = False
+        self._last_flush_mono: float | None = None
 
         self._prev_mono: float | None = None
         self._prev_cpu_nsec: int | None = None
@@ -168,6 +173,14 @@ class PerformanceHistoryService(QObject):
     @property
     def thresholds(self) -> PerformanceThresholds:
         return self._thresholds
+
+    @property
+    def is_dirty(self) -> bool:
+        return self._dirty
+
+    @property
+    def flush_interval_seconds(self) -> float:
+        return self._flush_interval_seconds
 
     def configure(
         self,
@@ -248,7 +261,25 @@ class PerformanceHistoryService(QObject):
                     loaded_incidents.append(inc)
         self._incidents = loaded_incidents[-MAX_INCIDENTS:]
         self._incident_seq = len(self._incidents)
+        self._dirty = False
+        self._last_flush_mono = self._clock()
         return self.current_snapshot()
+
+    def flush(self, *, force: bool = False) -> bool:
+        """Persist dirty history if forced or if the debounce interval has elapsed."""
+        if not self._dirty and not force:
+            return False
+        if not force and self._last_flush_mono is not None:
+            elapsed = self._clock() - self._last_flush_mono
+            if elapsed < self._flush_interval_seconds:
+                return False
+        return self.save()
+
+    def cleanup(self, persist: bool = True) -> bool:
+        """Flush any unsaved dirty performance history before shutdown."""
+        if persist and self._dirty:
+            return self.save()
+        return False
 
     def save(self) -> bool:
         """Persist bounded history atomically to local state storage."""
@@ -277,6 +308,8 @@ class PerformanceHistoryService(QObject):
             os.replace(tmp_path, self._history_path)
             tmp_path = None
             self._persistence_error = ""
+            self._dirty = False
+            self._last_flush_mono = self._clock()
             return True
         except OSError as exc:
             self._persistence_error = f"Unable to persist performance history ({exc})."
@@ -392,9 +425,10 @@ class PerformanceHistoryService(QObject):
             self._server_paused = None
 
         self._evaluate_overload(sample)
+        self._dirty = True
 
         if persist:
-            self.save()
+            self.flush(force=False)
 
         snapshot = self.current_snapshot(
             backup_service=backup_service,
@@ -415,6 +449,7 @@ class PerformanceHistoryService(QObject):
             tracker.recovery_streak = 0
             tracker.peak_value = 0.0
             tracker.active_incident = None
+        self._dirty = True
         if persist:
             self.save()
         snapshot = self.current_snapshot()

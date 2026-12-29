@@ -4,7 +4,7 @@
 
 ## 1. Branching Model
 
-- **`main` *(Target Stable Branch)*:** Protected primary integration branch once public GitHub workflow is active.
+- **`main` *(Target Stable Branch)*:** Protected integration branch once public GitHub workflow is active (currently baseline history sits on `master` at `c906a20` and `feature/v0.2-desktop-experience` at `0ef1bf8`).
 - **Feature & Fix Branches:** Focused branches per milestone or defect (`feature/v0.3-secure-remote-platform`, `fix/<issue>`, `docs/<topic>`).
 - **No History Rewriting on Shared Branches:** Never run `reset --hard`, `clean -fd`, `rebase`, or `push --force` without explicit owner authorization.
 
@@ -26,4 +26,4 @@ Use clear, scoped messages describing *what* changed and *why*:
 ## 4. Release & Licensing Policy
 
 - Releases are milestone-driven (`v0.3`, `v0.4`, …) with synchronized [`CHANGELOG.md`](../../CHANGELOG.md), `pyproject.toml`, `__init__.py`, and AppStream metadata updates approved explicitly by the owner.
-- **License Governance:** Current release (`v0.3.0+`) is licensed under the MIT License ([`LICENSE`](../../LICENSE), Copyright (c) 2026 LeoWorld); earlier public snapshots (`0d5db21`–`822f485`) retain their original `Apache-2.0` license terms. Do not alter license metadata without owner approval.
+- **License Governance:** Repository license remains **Undecided** pending owner review of `pyproject.toml` and `packaging/org.leoworld.ControlCenter.metainfo.xml` prior to public publication.

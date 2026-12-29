@@ -1,5 +1,5 @@
-import sys
 from pathlib import Path
+import sys
 
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
@@ -17,8 +17,8 @@ def resolve_app_icon() -> QIcon:
 
 
 def configure_application(app: QApplication) -> QIcon:
-    app.setApplicationName("LeoWorld Control Center")
-    app.setApplicationDisplayName("LeoWorld Control Center")
+    app.setApplicationName("Zephyr")
+    app.setApplicationDisplayName("Zephyr")
     app.setOrganizationName("LeoWorld")
     app.setOrganizationDomain("leoworld.org")
     app.setApplicationVersion(__version__)
