@@ -2,7 +2,7 @@
 
 ## Our Pledge
 
-We as members, contributors, and maintainers pledge to make participation in **LeoWorld Control Center** a harassment-free experience for everyone, regardless of background, experience level, identity, or platform.
+We as members, contributors, and maintainers pledge to make participation in **Zephyr** a harassment-free experience for everyone, regardless of background, experience level, identity, or platform.
 
 ## Expected Behavior
 

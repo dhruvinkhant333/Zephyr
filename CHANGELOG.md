@@ -4,6 +4,14 @@ All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are docum
 
 > **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.4.0` reflects the current `feat/v0.4-universal-zephyr` milestone (`245` headless pytest tests passing offline), prepared for owner review, commit, tag, and GitHub release.
 
+## [0.4.1] - 2026-12-30
+
+### Added & Changed
+- **Safe Standalone Backup Retention:** Added backward-compatible `standalone_backup_retention` (default `7`, validated/clamped `0..100`, where `0` = keep all / disabled) to `AppSettings`, `SettingsPage` (**Standalone Backup Retention** spinbox), and `MainWindow` wiring without altering `systemd_user` (`leoworld-backup.service`) behavior.
+- **Retention Pruning Helper:** Added `prune_old_standalone_snapshots(backup_root, keep_count, protected_path)` in `core/standalone_backup.py` to prune only the oldest direct, non-symlink `YYYYMMDD-HHMMSS` directories strictly inside `backup_root.resolve()` after a successful `cp` exit `0`, never deleting `protected_path` or non-matching entries, and reporting pruned counts in `StandaloneBackupResult.message`.
+- **Repo Branding & URL Sync:** Replaced `LeoWorld Control Center` with `Zephyr` in `CODE_OF_CONDUCT.md` and synced public GitHub repository URLs to `https://github.com/dhruvinkhant333/Zephyr` in `pyproject.toml`, `README.md`, `SECURITY.md`, `packaging/org.leoworld.ControlCenter.metainfo.xml`, and `.github/ISSUE_TEMPLATE/config.yml` while preserving package (`leoworld_control_center`), CLI (`leoworld-cc`), and desktop App-ID (`org.leoworld.ControlCenter`) compatibility.
+- **Version Metadata:** Bumped version metadata from `0.4.0` to `0.4.1`.
+
 ## [0.4.0] - 2026-12-29 (Prepared — `feat/v0.4-universal-zephyr`)
 
 ### Highlights

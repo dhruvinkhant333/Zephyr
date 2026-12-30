@@ -3,6 +3,8 @@
 from datetime import datetime
 import os
 from pathlib import Path
+import re
+import shutil
 import stat
 
 from PySide6.QtCore import QObject, Signal
@@ -11,7 +13,89 @@ from leoworld_control_center.core.backup import LOW_DISK_THRESHOLD_BYTES
 from leoworld_control_center.core.backup_verify import read_path_available_bytes
 from leoworld_control_center.core.process import AsyncCommandRunner, CommandResult
 from leoworld_control_center.models.profile import ServerProfile, validate_profile_id
+from leoworld_control_center.models.settings import (
+    DEFAULT_STANDALONE_BACKUP_RETENTION,
+    MAX_STANDALONE_BACKUP_RETENTION,
+    MIN_STANDALONE_BACKUP_RETENTION,
+)
 from leoworld_control_center.models.tunnel import StandaloneBackupResult
+
+_SNAPSHOT_DIR_RE = re.compile(r"^\d{8}-\d{6}$")
+
+
+def _clamp_retention_count(keep_count: int) -> int:
+    if isinstance(keep_count, bool) or not isinstance(keep_count, int):
+        return DEFAULT_STANDALONE_BACKUP_RETENTION
+    return max(MIN_STANDALONE_BACKUP_RETENTION, min(keep_count, MAX_STANDALONE_BACKUP_RETENTION))
+
+
+def prune_old_standalone_snapshots(
+    backup_root: Path,
+    keep_count: int,
+    protected_path: Path | None = None,
+) -> tuple[str, ...]:
+    """Remove the oldest timestamped snapshot directories beyond keep_count.
+
+    Only direct, non-symlink child directories matching ``YYYYMMDD-HHMMSS`` are
+    considered. ``protected_path`` and any non-matching entries are never removed.
+    """
+    if keep_count <= 0:
+        return ()
+
+    root_path = Path(backup_root)
+    try:
+        if root_path.is_symlink() or not root_path.is_dir():
+            return ()
+        root_resolved = root_path.resolve(strict=True)
+    except OSError:
+        return ()
+
+    protected_resolved: Path | None = None
+    if protected_path is not None:
+        try:
+            protected_resolved = Path(protected_path).resolve(strict=False)
+        except OSError:
+            protected_resolved = None
+
+    candidates: list[Path] = []
+    try:
+        with os.scandir(root_resolved) as entries:
+            for entry in entries:
+                if not _SNAPSHOT_DIR_RE.fullmatch(entry.name):
+                    continue
+                try:
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                candidates.append(root_resolved / entry.name)
+    except OSError:
+        return ()
+
+    candidates.sort(key=lambda p: p.name)
+    excess = len(candidates) - keep_count
+    if excess <= 0:
+        return ()
+
+    removed: list[str] = []
+    for candidate in candidates[:excess]:
+        try:
+            if candidate.is_symlink() or not candidate.is_dir():
+                continue
+            resolved = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved.parent != root_resolved:
+            continue
+        if protected_resolved is not None and resolved == protected_resolved:
+            continue
+        try:
+            shutil.rmtree(resolved)
+        except OSError:
+            continue
+        removed.append(candidate.name)
+
+    return tuple(removed)
 
 
 def default_standalone_backup_root(
@@ -38,13 +122,22 @@ class StandaloneBackupService(QObject):
         default_backup_base: Path | None = None,
         min_free_bytes: int = LOW_DISK_THRESHOLD_BYTES,
         available_bytes_fn=None,
+        retention_count: int = DEFAULT_STANDALONE_BACKUP_RETENTION,
     ):
         super().__init__(parent)
         self._runner = AsyncCommandRunner(self)
         self._default_backup_base = default_backup_base
         self._min_free_bytes = max(0, int(min_free_bytes))
         self._available_bytes_fn = available_bytes_fn or read_path_available_bytes
+        self._retention_count = _clamp_retention_count(retention_count)
         self._in_flight = False
+
+    @property
+    def retention_count(self) -> int:
+        return self._retention_count
+
+    def set_retention_count(self, keep_count: int) -> None:
+        self._retention_count = _clamp_retention_count(keep_count)
 
     @property
     def is_running(self) -> bool:
@@ -193,11 +286,20 @@ class StandaloneBackupService(QObject):
         def on_done(result: CommandResult) -> None:
             self._in_flight = False
             if result.succeeded:
+                pruned = prune_old_standalone_snapshots(
+                    backup_root,
+                    self._retention_count,
+                    protected_path=dest,
+                )
+                message = f"Backup created: {dest.name}"
+                if pruned:
+                    noun = "snapshot" if len(pruned) == 1 else "snapshots"
+                    message += f" (pruned {len(pruned)} old {noun})"
                 self.backup_finished.emit(
                     StandaloneBackupResult(
                         success=True,
                         snapshot_path=str(dest),
-                        message=f"Backup created: {dest.name}",
+                        message=message,
                     )
                 )
             else:

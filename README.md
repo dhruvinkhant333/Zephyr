@@ -4,6 +4,7 @@
 
 > **Version:** `v0.4.0` (prepared on `feat/v0.4-universal-zephyr`, `245` passing headless pytest tests; pending owner review, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
+> **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
 ---
 
