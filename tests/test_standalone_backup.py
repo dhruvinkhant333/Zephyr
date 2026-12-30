@@ -6,16 +6,16 @@ from unittest.mock import Mock
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.backup import LOW_DISK_THRESHOLD_BYTES
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.core.standalone_backup import (
+from zephyr.core.backup import LOW_DISK_THRESHOLD_BYTES
+from zephyr.core.settings import SettingsManager
+from zephyr.core.standalone_backup import (
     StandaloneBackupService,
     prune_old_standalone_snapshots,
 )
-from leoworld_control_center.models.profile import ServerProfile
-from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.models.tunnel import StandaloneBackupResult
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.profile import ServerProfile
+from zephyr.models.settings import AppSettings
+from zephyr.models.tunnel import StandaloneBackupResult
+from zephyr.ui.main_window import MainWindow
 
 
 def _wait_until(predicate, timeout_ms: int = 5000) -> bool:
@@ -132,8 +132,8 @@ def test_backup_on_stop_routes_managed_vs_systemd_and_ui_fixes(tmp_path, monkeyp
     monkeypatch.setattr(window.systemd, "trigger_backup", systemd_mock)
 
     window.backup_on_stop.arm()
-    from leoworld_control_center.models.server_status import ServerStatus
-    from leoworld_control_center.models.diagnostics import NetworkStatus
+    from zephyr.models.server_status import ServerStatus
+    from zephyr.models.diagnostics import NetworkStatus
 
     window._last_server_status = ServerStatus(unit_name="m", active_state="inactive")
     window._network_status = NetworkStatus(server_listening=False, server_port=25575)

@@ -2,8 +2,8 @@
 
 **Local-first Minecraft Host+Play Hub for Linux (Fedora / KDE Plasma)** — built with Python, PySide6 (Qt 6), zero ads, zero cloud lock-in, and zero third-party runtime pip dependencies beyond PySide6.
 
-> **Version:** `v0.5.0` (prepared on `feat/v0.5-safe-restore`; pending owner review, tag, and publication).
-> **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
+> **Version:** `v0.6.0` (prepared on `refactor/pure-zephyr-identity`; pending owner review, tag, and publication).
+> **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 Zephyr).
 > **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
 ---
@@ -18,7 +18,9 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ---
 
-## Key Features (`v0.5.0`)
+## Key Features (`v0.6.0`)
+
+- **Pure Zephyr Engineering Identity:** Package renamed to `zephyr`, CLI entrypoint to `zephyr`, desktop/AppStream App-ID to `io.github.dhruvinkhant333.Zephyr`, generic default systemd unit names (`minecraft-server.service`, `minecraft-backup.service`, `minecraft-backup.timer`), and automatic non-destructive migration from `~/.config/leoworld-control-center` to `~/.config/zephyr`.
 
 - **Non-Destructive Safe 1-Click World Restore:** Hard preflight checks (stopped server, free port, symlink/containment guards, MC 26.x + classic snapshot verification, disk headroom), atomic `.pre-restore-<timestamp>` safety copy before copying with allowlisted `cp -a --reflink=auto -T --`, automatic rollback on failure, and dual-mode UI (Simple Mode **Restore Selected...** and Advanced Mode **Run Safe Restore...** alongside manual CLI recovery steps).
 - **Read-Only Crash Explainer & Allowlisted Live Quick Actions:** Bounded (`256 KiB`), symlink-safe, redacted diagnosis of `logs/latest.log` and the newest `crash-reports/*.txt` for Java mismatch, port-in-use, OOM, EULA, mod/plugin dependency, and world lock/corruption errors, plus parameterless allowlisted live stdin actions (`save-all`, `whitelist reload`, `list`) for running managed servers.
@@ -56,9 +58,9 @@ pip install --no-build-isolation --no-deps -e .
 Launch Zephyr:
 
 ```bash
-.venv/bin/leoworld-cc
+.venv/bin/zephyr
 # or directly from source:
-PYTHONPATH=src .venv/bin/python -m leoworld_control_center
+PYTHONPATH=src .venv/bin/python -m zephyr
 ```
 
 Optional user-level desktop launcher, SVG icon, and AppStream metadata (`~/.local/share`):
@@ -88,7 +90,7 @@ git diff --check
 
 ## Security & Privacy Guarantees
 
-- **No `shell=True`, no `sudo`, no privilege escalation:** External commands run exclusively through [`AsyncCommandRunner`](src/leoworld_control_center/core/process.py) against a frozen executable allowlist (`systemctl`, `journalctl`, `du`, `df`, `findmnt`, `btrfs`, `tailscale`, `ss`, `ps`, `firewall-cmd`, `cp`).
+- **No `shell=True`, no `sudo`, no privilege escalation:** External commands run exclusively through [`AsyncCommandRunner`](src/zephyr/core/process.py) against a frozen executable allowlist (`systemctl`, `journalctl`, `du`, `df`, `findmnt`, `btrfs`, `tailscale`, `ss`, `ps`, `firewall-cmd`, `cp`).
 - **Secret Isolation:** `offline-utils-auth.json`, related mod credential files, and `playit.toml` are never opened, read, logged, or displayed; stdout/stderr, logs, and notifications pass through `redact_sensitive_text()`.
 - **HTTPS + Hash Verification:** Server JARs, Adoptium JREs, and curated Modrinth add-ons enforce HTTPS-only URLs, temp-file staging, and SHA-512 / SHA-256 (or labeled Mojang SHA-1) verification before `os.replace()`. JRE extraction uses `tarfile.extractall(..., filter="data")` with tar-slip/symlink checks.
 - **Explicit Consent Gates:** Never writes `eula=true` without an unchecked user checkbox, never auto-binds `server-ip` to `0.0.0.0`, and never exposes an un-whitelisted offline-mode server to `playit.gg`.
@@ -100,7 +102,7 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 ## Known Limitations & Compatibility
 
 - **Linux & PySide6 Required:** Windows and macOS are **not** supported or tested.
-- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v0.5.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v0.6+`).
+- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v0.6.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v0.7+`).
 - **Live `playitd` IPC Variance:** `parse_playit_ipc_line()` defensively parses common JSON event shapes and was verified offline against a synthetic mock agent; real-world `playitd` IPC output formats may vary by agent release.
 - **Safe Non-Destructive World Restore:** Safe 1-click restore is implemented while preserving the previous directory at `.pre-restore-<timestamp>` and automatically rolling back on copy failure; manual CLI recovery steps remain available in Advanced Mode.
 - **Offline-Mode Identity:** When `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer and differing casing yields distinct offline UUIDv3 entries.

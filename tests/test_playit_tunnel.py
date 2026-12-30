@@ -8,16 +8,16 @@ import textwrap
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.playit_tunnel import (
+from zephyr.core.playit_tunnel import (
     PlayitTunnelService,
     evaluate_tunnel_safety_gate,
     find_playit_binary,
     parse_playit_ipc_line,
 )
-from leoworld_control_center.core.server_config import ServerConfigInfo
-from leoworld_control_center.models.tunnel import TunnelState, TunnelStatus
-from leoworld_control_center.ui.components.invite_dialog import InviteFriendsDialog
-from leoworld_control_center.ui.pages.overview_page import OverviewPage
+from zephyr.core.server_config import ServerConfigInfo
+from zephyr.models.tunnel import TunnelState, TunnelStatus
+from zephyr.ui.components.invite_dialog import InviteFriendsDialog
+from zephyr.ui.pages.overview_page import OverviewPage
 
 
 def _write_mock_playit(path: Path, body: str) -> Path:

@@ -7,20 +7,20 @@ import time
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.backup_verify import (
+from zephyr.core.backup_verify import (
     BackupVerificationService,
     assess_restore_preflight,
     verify_backup_snapshot,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.backup_status import (
+from zephyr.core.settings import SettingsManager
+from zephyr.models.backup_status import (
     BackupEntry,
     BackupInventory,
     BackupVerificationState,
 )
-from leoworld_control_center.models.diagnostics import NetworkStatus, StorageStatus
-from leoworld_control_center.models.server_status import ServerStatus
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.diagnostics import NetworkStatus, StorageStatus
+from zephyr.models.server_status import ServerStatus
+from zephyr.ui.main_window import MainWindow
 
 
 def _create_complete_snapshot(base: Path) -> Path:
@@ -238,7 +238,7 @@ def test_backups_and_restore_ui_integration(tmp_path):
     )
     inv = BackupInventory(
         backup_root=str(tmp_path / "backups"),
-        script_path=str(tmp_path / "leoworld-backup"),
+        script_path=str(tmp_path / "minecraft-backup"),
         script_exists=True,
         root_exists=True,
         entries=(entry,),
@@ -272,7 +272,7 @@ def test_backups_and_restore_ui_integration(tmp_path):
 
     window.restore_page.ack_checkbox.setChecked(True)
     window.restore_page.copy_button.click()
-    assert "systemctl --user stop leoworld-26.4.service" in QApplication.clipboard().text()
+    assert "systemctl --user stop minecraft-server.service" in QApplication.clipboard().text()
     assert (dest / "existing.txt").read_text(encoding="utf-8") == "preserve me"
     window.close()
 
@@ -351,7 +351,7 @@ def test_audit_oversized_zero_byte_mca_and_symlink_edge_cases(tmp_path, monkeypa
     # Oversized server.properties -> unreadable (size-bounded read)
     snap_big = _create_complete_snapshot(tmp_path / "big-snap")
     monkeypatch.setattr(
-        "leoworld_control_center.core.backup_verify.MAX_METADATA_JSON_BYTES", 32
+        "zephyr.core.backup_verify.MAX_METADATA_JSON_BYTES", 32
     )
     res_big = verify_backup_snapshot(snap_big)
     assert res_big.state == BackupVerificationState.UNREADABLE
@@ -457,7 +457,7 @@ def test_audit_ui_clears_stale_state_when_backup_or_storage_unavailable(tmp_path
     )
     inv_ok = BackupInventory(
         backup_root=str(tmp_path / "backups"),
-        script_path=str(tmp_path / "leoworld-backup"),
+        script_path=str(tmp_path / "minecraft-backup"),
         script_exists=True,
         root_exists=True,
         entries=(entry,),
@@ -480,7 +480,7 @@ def test_audit_ui_clears_stale_state_when_backup_or_storage_unavailable(tmp_path
     window.update_storage(StorageStatus(available_bytes=None, error="df failed"))
     inv_err = BackupInventory(
         backup_root=str(tmp_path / "backups"),
-        script_path=str(tmp_path / "leoworld-backup"),
+        script_path=str(tmp_path / "minecraft-backup"),
         script_exists=False,
         root_exists=False,
         entries=(),
@@ -521,7 +521,7 @@ def test_async_backup_verification_rapid_calls_empty_and_shutdown(
         has_world_level=True,
     )
 
-    from leoworld_control_center.core import backup_verify as bv_mod
+    from zephyr.core import backup_verify as bv_mod
 
     orig_verify = bv_mod.verify_backup_snapshot
     started_first = threading.Event()

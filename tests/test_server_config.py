@@ -1,11 +1,11 @@
-from leoworld_control_center.core.server_config import (
+from zephyr.core.server_config import (
     OFFLINE_MODE_WARNING,
     ServerConfigInfo,
     parse_server_properties,
     read_server_config,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.core.settings import SettingsManager
+from zephyr.ui.main_window import MainWindow
 
 
 def test_parse_server_properties_allowlists_keys_only():

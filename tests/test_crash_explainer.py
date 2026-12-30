@@ -8,17 +8,17 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 import pytest
 
-from leoworld_control_center.core.crash_explainer import (
+from zephyr.core.crash_explainer import (
     MAX_CRASH_READ_BYTES,
     analyze_server_crash,
 )
-from leoworld_control_center.core.managed_runner import ManagedServerRunner
-from leoworld_control_center.models.crash import CrashAnalysis
-from leoworld_control_center.models.profile import ServerProfile
-from leoworld_control_center.models.server_status import ServerReadiness
-from leoworld_control_center.ui.components.crash_dialog import CrashExplainerDialog
-from leoworld_control_center.ui.pages.console_page import ConsolePage
-from leoworld_control_center.ui.pages.overview_page import OverviewPage
+from zephyr.core.managed_runner import ManagedServerRunner
+from zephyr.models.crash import CrashAnalysis
+from zephyr.models.profile import ServerProfile
+from zephyr.models.server_status import ServerReadiness
+from zephyr.ui.components.crash_dialog import CrashExplainerDialog
+from zephyr.ui.pages.console_page import ConsolePage
+from zephyr.ui.pages.overview_page import OverviewPage
 
 
 @pytest.fixture(scope="module")
@@ -215,7 +215,7 @@ def test_managed_runner_allowlisted_quick_actions(qapp, tmp_path: Path):
     assert runner.send_list_players() is False
 
     # Override command builder to run synthetic Python echo script instead of JVM.
-    from leoworld_control_center.models.runtime import JavaRuntimeInfo
+    from zephyr.models.runtime import JavaRuntimeInfo
 
     runner._validate_launch = lambda _p: (  # type: ignore[method-assign]
         True,
@@ -324,7 +324,7 @@ def test_overview_and_console_quick_action_gating(qapp):
     assert console.diagnose_issue_button.isEnabled() is True
 
     # Switching back to systemd_user mode disables live quick actions immediately
-    console.set_source_mode(False, "leoworld-26.4.service")
+    console.set_source_mode(False, "minecraft-server.service")
     assert console.save_world_button.isEnabled() is False
     assert console.reload_whitelist_button.isEnabled() is False
     assert console.list_players_button.isEnabled() is False

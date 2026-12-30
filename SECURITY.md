@@ -2,15 +2,15 @@
 
 ## Scope & Security Posture
 
-LeoWorld Control Center manages local Minecraft servers and host diagnostics under normal desktop user privileges. Security is a primary design constraint.
+Zephyr manages local Minecraft servers and host diagnostics under normal desktop user privileges. Security is a primary design constraint.
 
 Key security invariants documented in [`docs/SAFETY.md`](docs/SAFETY.md) and [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md):
 
-1. **Allowlisted Subprocess Execution:** External tools (`systemctl`, `journalctl`, `du`, `df`, `findmnt`, `btrfs`, `tailscale`, `ss`, `ps`, `firewall-cmd`) run via `AsyncCommandRunner` using fixed argument arrays (`shell=False`, no user shell interpolation).
+1. **Allowlisted Subprocess Execution:** External tools (`systemctl`, `journalctl`, `du`, `df`, `findmnt`, `btrfs`, `tailscale`, `ss`, `ps`, `firewall-cmd`, `cp`) run via explicit argument arrays (`shell=False`, no user shell interpolation).
 2. **No Privilege Escalation:** No `sudo`, PolicyKit escalation, or root daemons.
-3. **Secret Isolation:** Authentication stores (such as `config/offline-utils-auth.json`), Tailscale node keys, WAN addresses, and login commands are never read into UI/logs/persisted JSON; backup verification uses metadata-only `stat`/`lstat` checks with symlink-escape rejection.
+3. **Secret Isolation:** Authentication stores (such as `config/offline-utils-auth.json`), `playit.toml`, Tailscale node keys, WAN addresses, and login commands are never read into UI/logs/persisted JSON; backup verification uses metadata-only `stat`/`lstat` checks with symlink-escape rejection.
 4. **Network Isolation:** Loopback binding (`127.0.0.1`) is treated as the safe default; `0.0.0.0`/`::` binds and Tailscale Funnel exposure trigger high-severity alerts. Public exposure is never enabled automatically.
-5. **Non-Destructive File Handling:** Settings and history persistence write atomically (`NamedTemporaryFile` + `os.replace`) inside XDG directories. Automated restore/overwrite of worlds is disabled.
+5. **Non-Destructive File Handling:** Settings and history persistence write atomically (`NamedTemporaryFile` + `os.replace`) inside `~/.config/zephyr` (with non-destructive migration from legacy config). Safe 1-click world restore moves the existing directory to a sibling `.pre-restore-<timestamp>` safety copy first and rolls back automatically on failure.
 
 ## Reporting a Vulnerability
 
@@ -22,4 +22,4 @@ If you discover a security or privacy vulnerability (such as command injection, 
 
 ## Supported Versions
 
-Currently maintained development line: `v0.3.0` release metadata prepared on `feature/v0.3-secure-remote-platform` (based on committed `v0.2.0` baseline). Older milestones (`v0.1.0`) do not receive patches.
+Currently maintained development line: `v0.6.0` prepared on `refactor/pure-zephyr-identity`. Older milestones (`v0.1.0`) do not receive patches.

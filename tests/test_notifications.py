@@ -3,30 +3,30 @@ import time
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from leoworld_control_center.core.backup_verify import BackupVerificationService
-from leoworld_control_center.core.notifications import (
+from zephyr.core.backup_verify import BackupVerificationService
+from zephyr.core.notifications import (
     MAX_ALERT_HISTORY,
     NotificationService,
     sanitize_alert_text,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.backup_status import (
+from zephyr.core.settings import SettingsManager
+from zephyr.models.backup_status import (
     BackupEntry,
     BackupRunRecord,
     BackupServiceStatus,
     BackupInventory,
 )
-from leoworld_control_center.models.diagnostics import (
+from zephyr.models.diagnostics import (
     NetworkStatus,
     RemoteAccessAssessment,
     RemoteAccessState,
     StorageStatus,
 )
-from leoworld_control_center.models.notifications import NotificationPreferences
-from leoworld_control_center.models.performance import OverloadIncident, OverloadSeverity
-from leoworld_control_center.models.server_status import ServerStatus
-from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.notifications import NotificationPreferences
+from zephyr.models.performance import OverloadIncident, OverloadSeverity
+from zephyr.models.server_status import ServerStatus
+from zephyr.models.settings import AppSettings
+from zephyr.ui.main_window import MainWindow
 
 
 def test_sanitize_alert_text_redacts_secrets():
@@ -256,7 +256,7 @@ def test_async_backup_verification_and_mainwindow_notifications_integration(
     window.update_backup_inventory(
         BackupInventory(
             backup_root=str(tmp_path / "backups"),
-            script_path=str(tmp_path / "leoworld-backup"),
+            script_path=str(tmp_path / "minecraft-backup"),
             script_exists=True,
             root_exists=True,
             entries=(entry,),
@@ -343,7 +343,7 @@ def test_notification_lifecycle_long_stop_unit_name_recovery_and_backup_runs(
     )
     assert crash_alert is not None
     assert "custom-mc.service" in crash_alert.message
-    assert "leoworld-26.4.service" not in crash_alert.message
+    assert "minecraft-server.service" not in crash_alert.message
 
     # 2. Backup service: distinct failures, recovery, and re-failure
     fail_a = BackupServiceStatus(
@@ -441,7 +441,7 @@ def test_notification_lifecycle_long_stop_unit_name_recovery_and_backup_runs(
     assert rep_ov is not None and rep_ov.timestamp == "2026-12-12 01:06:00"
 
     # MainWindow clears overload latch on RECOVERED as well as NORMAL
-    from leoworld_control_center.models.performance import PerformanceSnapshot
+    from zephyr.models.performance import PerformanceSnapshot
 
     win = MainWindow(settings_manager=SettingsManager(config_path=tmp_path / "s.json"), auto_start=False)
     win.notification_service.set_tray_available_for_test(False)
@@ -511,7 +511,7 @@ def test_tray_lifecycle_ephemeral_timing_menu_cleanup_and_quit_guard(
         def connect(self, cb):
             self._cbs.append(cb)
 
-    monkeypatch.setattr("leoworld_control_center.core.notifications.QSystemTrayIcon", FakeTray)
+    monkeypatch.setattr("zephyr.core.notifications.QSystemTrayIcon", FakeTray)
 
     svc = NotificationService()
     svc.set_tray_available_for_test(True)

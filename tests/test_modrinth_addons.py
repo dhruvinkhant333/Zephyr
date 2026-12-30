@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.downloads import write_bytes_verified_atomic
-from leoworld_control_center.core.modrinth_addons import (
+from zephyr.core.downloads import write_bytes_verified_atomic
+from zephyr.core.modrinth_addons import (
     CURATED_ADDON_MAP,
     CURATED_ADDONS,
     ModrinthAddonService,
@@ -15,8 +15,8 @@ from leoworld_control_center.core.modrinth_addons import (
     query_curated_addons_sync,
     remove_addon_jar_safe,
 )
-from leoworld_control_center.models.provisioning import DownloadArtifact, InstalledAddonStatus
-from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
+from zephyr.models.provisioning import DownloadArtifact, InstalledAddonStatus
+from zephyr.ui.components.addons_dialog import AddonsDialog
 
 
 def _modrinth_payload(filename: str, data: bytes, version_number: str = "1.0.0"):

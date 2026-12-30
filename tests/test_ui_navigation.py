@@ -5,25 +5,25 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from leoworld_control_center import __version__
-from leoworld_control_center.core.players import compute_offline_uuid
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.backup_status import (
+from zephyr import __version__
+from zephyr.core.players import compute_offline_uuid
+from zephyr.core.settings import SettingsManager
+from zephyr.models.backup_status import (
     BackupEntry,
     BackupHealthSummary,
     BackupInventory,
     BackupRunRecord,
 )
-from leoworld_control_center.models.diagnostics import (
+from zephyr.models.diagnostics import (
     NetworkStatus,
     StorageStatus,
     TailscaleServeEndpoint,
     TailscaleServeStatus,
 )
-from leoworld_control_center.models.performance import HostMemoryStatus
-from leoworld_control_center.models.server_status import ServerProcessHealth
-from leoworld_control_center.ui.main_window import MainWindow
-from leoworld_control_center.ui.navigation import NAV_ITEMS, SIMPLE_NAV_KEYS
+from zephyr.models.performance import HostMemoryStatus
+from zephyr.models.server_status import ServerProcessHealth
+from zephyr.ui.main_window import MainWindow
+from zephyr.ui.navigation import NAV_ITEMS, SIMPLE_NAV_KEYS
 
 
 def test_main_window_navigation_all_pages(tmp_path, monkeypatch):
@@ -129,7 +129,7 @@ def test_pages_render_real_model_updates(tmp_path, monkeypatch):
 
     inv = BackupInventory(
         backup_root=str(tmp_path),
-        script_path=str(tmp_path / "leoworld-backup"),
+        script_path=str(tmp_path / "minecraft-backup"),
         script_exists=True,
         root_exists=True,
         entries=(
@@ -273,7 +273,7 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
     monkeypatch.setattr(window.network_service, "refresh", lambda *a, **kw: refresh_calls.append("network"))
     monkeypatch.setattr(window.player_service, "refresh", lambda *a, **kw: refresh_calls.append("players"))
     monkeypatch.setattr(
-        "leoworld_control_center.ui.main_window.read_server_config",
+        "zephyr.ui.main_window.read_server_config",
         lambda *a, **kw: window._server_config,
     )
     assert "Ctrl+R" in shortcut_seqs
@@ -435,7 +435,7 @@ def test_tiered_and_idle_throttled_polling(tmp_path, monkeypatch):
     heavy_calls = []
     fast_calls = []
     clock = [100.0]
-    monkeypatch.setattr("leoworld_control_center.ui.main_window.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("zephyr.ui.main_window.time.monotonic", lambda: clock[0])
     monkeypatch.setattr(window.systemd, "refresh_server", lambda: fast_calls.append("server"))
     monkeypatch.setattr(window.systemd, "refresh_backup_timer", lambda: fast_calls.append("timer"))
     monkeypatch.setattr(window.systemd, "refresh_backup_service", lambda: fast_calls.append("bsvc"))
@@ -635,11 +635,11 @@ def test_ui_whitelist_and_tuning_confirm_and_cancel_flows(tmp_path, monkeypatch)
 
 def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QHeaderView
-    from leoworld_control_center.models.backup_status import (
+    from zephyr.models.backup_status import (
         BackupVerificationResult,
         BackupVerificationState,
     )
-    from leoworld_control_center.ui.pages.backups_page import compact_verification_note
+    from zephyr.ui.pages.backups_page import compact_verification_note
 
     _app = QApplication.instance() or QApplication([])
     settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
@@ -743,8 +743,8 @@ def test_batch_31_ui_polish_and_post_stop_refresh(tmp_path, monkeypatch):
 
 def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     from PySide6.QtWidgets import QSizePolicy
-    from leoworld_control_center.core.server_config import ServerConfigInfo
-    from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
+    from zephyr.core.server_config import ServerConfigInfo
+    from zephyr.models.players import PlayerDataState, PlayerInventory
 
     _app = QApplication.instance() or QApplication([])
     window = MainWindow(
@@ -841,7 +841,7 @@ def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     assert bp.service_card.isHidden() is False
 
     assert "systemd-inhibit" in sp.keep_awake_check.text()
-    assert "leoworld-backup.service" in sp.backup_on_stop_check.text()
+    assert "minecraft-backup.service" in sp.backup_on_stop_check.text()
     assert "server.properties" in sp.tuning_card.heading_label.text()
     assert "white-list=true" in sp.tuning_whitelist_check.text()
 

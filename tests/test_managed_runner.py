@@ -8,12 +8,12 @@ import textwrap
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from leoworld_control_center.core.managed_runner import ManagedServerRunner
-from leoworld_control_center.core.profiles import ProfileManager
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.profile import ServerProfile
-from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.core.managed_runner import ManagedServerRunner
+from zephyr.core.profiles import ProfileManager
+from zephyr.core.settings import SettingsManager
+from zephyr.models.profile import ServerProfile
+from zephyr.ui.components.profile_dialog import ImportServerDialog
+from zephyr.ui.main_window import MainWindow
 
 
 def _write_mock_java(path: Path, body: str) -> Path:

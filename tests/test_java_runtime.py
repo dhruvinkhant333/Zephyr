@@ -5,7 +5,7 @@ import stat
 
 import pytest
 
-from leoworld_control_center.core.java_runtime import (
+from zephyr.core.java_runtime import (
     build_jvm_args,
     describe_jvm_args,
     detect_server_jars,
@@ -14,7 +14,7 @@ from leoworld_control_center.core.java_runtime import (
     required_java_major,
     select_java_runtime,
 )
-from leoworld_control_center.models.profile import (
+from zephyr.models.profile import (
     ServerProfile,
     validate_cpu_nice,
     validate_ram_bounds,

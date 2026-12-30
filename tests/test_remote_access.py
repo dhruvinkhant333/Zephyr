@@ -1,24 +1,24 @@
 from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.network import (
+from zephyr.core.network import (
     NetworkService,
     parse_firewalld_ports,
     parse_tailscale_serve_status,
     port_allowed_by_firewalld,
     target_matches_local_port,
 )
-from leoworld_control_center.core.process import CommandResult
-from leoworld_control_center.core.remote_access import assess_remote_access
-from leoworld_control_center.core.server_config import ServerConfigInfo
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.diagnostics import (
+from zephyr.core.process import CommandResult
+from zephyr.core.remote_access import assess_remote_access
+from zephyr.core.server_config import ServerConfigInfo
+from zephyr.core.settings import SettingsManager
+from zephyr.models.diagnostics import (
     NetworkStatus,
     RemoteAccessState,
     TailscalePeer,
     TailscaleServeStatus,
 )
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.ui.main_window import MainWindow
 
 
 def _base_network(**overrides) -> NetworkStatus:

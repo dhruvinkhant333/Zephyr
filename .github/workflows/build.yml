@@ -35,7 +35,7 @@ jobs:
           assert len(wheels) == 1, wheels
           with zipfile.ZipFile(wheels[0]) as zf:
               names = zf.namelist()
-          assert any(n.endswith("assets/org.leoworld.ControlCenter.svg") for n in names), names
+          assert any(n.endswith("assets/io.github.dhruvinkhant333.Zephyr.svg") for n in names), names
           assert not any("settings.json" in n or "offline-utils-auth" in n for n in names), names
           print(f"Verified wheel contents ({len(names)} entries)")
           PY

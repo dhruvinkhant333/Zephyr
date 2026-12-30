@@ -2,11 +2,11 @@ import uuid
 
 from PySide6.QtCore import QEventLoop, QTimer
 
-from leoworld_control_center.core.single_instance import SingleInstanceGuard
+from zephyr.core.single_instance import SingleInstanceGuard
 
 
 def test_single_instance_enforces_activation_and_releases(qapp):
-    name = f"leoworld-cc-test-{uuid.uuid4().hex}"
+    name = f"zephyr-test-{uuid.uuid4().hex}"
     primary = SingleInstanceGuard(server_name=name)
     secondary = SingleInstanceGuard(server_name=name)
 

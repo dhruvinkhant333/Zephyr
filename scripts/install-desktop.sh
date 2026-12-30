@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_ID="org.leoworld.ControlCenter"
+APP_ID="io.github.dhruvinkhant333.Zephyr"
+LEGACY_APP_ID="org.leoworld.ControlCenter"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 
 APP_DIR="$DATA_HOME/applications"
@@ -10,16 +11,16 @@ ICON_DIR="$DATA_HOME/icons/hicolor/scalable/apps"
 META_DIR="$DATA_HOME/metainfo"
 
 DESKTOP_SRC="$ROOT_DIR/packaging/${APP_ID}.desktop"
-ICON_SRC="$ROOT_DIR/src/leoworld_control_center/assets/${APP_ID}.svg"
+ICON_SRC="$ROOT_DIR/src/zephyr/assets/${APP_ID}.svg"
 META_SRC="$ROOT_DIR/packaging/${APP_ID}.metainfo.xml"
 
 DESKTOP_DEST="$APP_DIR/${APP_ID}.desktop"
 ICON_DEST="$ICON_DIR/${APP_ID}.svg"
 META_DEST="$META_DIR/${APP_ID}.metainfo.xml"
 
-EXEC_BIN="$ROOT_DIR/.venv/bin/leoworld-cc"
+EXEC_BIN="$ROOT_DIR/.venv/bin/zephyr"
 if [[ ! -x "$EXEC_BIN" ]]; then
-    EXEC_BIN="leoworld-cc"
+    EXEC_BIN="zephyr"
 fi
 
 FORCE=0
@@ -49,6 +50,12 @@ chmod 0644 "$ICON_DEST"
 
 cp "$META_SRC" "$META_DEST"
 chmod 0644 "$META_DEST"
+
+# Remove obsolete legacy desktop integration filenames if present.
+rm -f -- \
+    "$APP_DIR/${LEGACY_APP_ID}.desktop" \
+    "$ICON_DIR/${LEGACY_APP_ID}.svg" \
+    "$META_DIR/${LEGACY_APP_ID}.metainfo.xml"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$DESKTOP_DEST"

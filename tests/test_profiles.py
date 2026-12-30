@@ -8,29 +8,29 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.backup import BackupService
-from leoworld_control_center.core.backup_verify import (
+from zephyr.core.backup import BackupService
+from zephyr.core.backup_verify import (
     assess_restore_preflight,
     build_manual_recovery_instructions,
 )
-from leoworld_control_center.core.config_writer import (
+from zephyr.core.config_writer import (
     apply_config_plan,
     plan_server_properties_edit,
 )
-from leoworld_control_center.core.logs import JournalLogClient
-from leoworld_control_center.core.network import NetworkService
-from leoworld_control_center.core.profiles import (
+from zephyr.core.logs import JournalLogClient
+from zephyr.core.network import NetworkService
+from zephyr.core.profiles import (
     ProfileManager,
     inspect_server_directory,
 )
-from leoworld_control_center.core.server_config import read_server_config
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.core.systemd import SystemdClient
-from leoworld_control_center.models.backup_status import BackupEntry
-from leoworld_control_center.models.config_edits import SafeServerTuning
-from leoworld_control_center.models.diagnostics import NetworkStatus
-from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
-from leoworld_control_center.models.profile import (
+from zephyr.core.server_config import read_server_config
+from zephyr.core.settings import SettingsManager
+from zephyr.core.systemd import SystemdClient
+from zephyr.models.backup_status import BackupEntry
+from zephyr.models.config_edits import SafeServerTuning
+from zephyr.models.diagnostics import NetworkStatus
+from zephyr.models.players import PlayerDataState, PlayerInventory
+from zephyr.models.profile import (
     DEFAULT_LEGACY_BACKUP_SERVICE,
     DEFAULT_LEGACY_BACKUP_TIMER,
     DEFAULT_LEGACY_PORT,
@@ -43,9 +43,9 @@ from leoworld_control_center.models.profile import (
     validate_service_unit,
     validate_timer_unit,
 )
-from leoworld_control_center.models.server_status import ServerStatus
-from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.server_status import ServerStatus
+from zephyr.ui.components.profile_dialog import ImportServerDialog
+from zephyr.ui.main_window import MainWindow
 
 
 # ---------------------------------------------------------------------------
@@ -380,7 +380,7 @@ def test_logs_network_backup_and_recovery_respect_active_profile(tmp_path, monke
     )
     assert "custom-mc.service" in steps_systemd
     assert "25590" in steps_systemd
-    assert "leoworld-26.4.service" not in steps_systemd
+    assert "minecraft-server.service" not in steps_systemd
 
     steps_standalone = build_manual_recovery_instructions(
         entry,

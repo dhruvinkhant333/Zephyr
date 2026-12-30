@@ -4,17 +4,17 @@ import os
 
 from PySide6.QtCore import QProcess
 
-from leoworld_control_center.core.crossplay import detect_geyser_crossplay
-from leoworld_control_center.core.process import CommandResult
-from leoworld_control_center.core.session_automation import (
+from zephyr.core.crossplay import detect_geyser_crossplay
+from zephyr.core.process import CommandResult
+from zephyr.core.session_automation import (
     INHIBIT_ARGS,
     BackupOnStopCoordinator,
     EmptyServerTracker,
     KeepAwakeGuard,
 )
-from leoworld_control_center.core.systemd import BACKUP_SERVICE, SystemdClient
-from leoworld_control_center.models.session import KeepAwakeState
-from leoworld_control_center.models.settings import AppSettings
+from zephyr.core.systemd import BACKUP_SERVICE, SystemdClient
+from zephyr.models.session import KeepAwakeState
+from zephyr.models.settings import AppSettings
 
 
 def test_keep_awake_guard_lifecycle_missing_binary_and_cleanup(monkeypatch):
@@ -64,7 +64,7 @@ def test_keep_awake_guard_lifecycle_missing_binary_and_cleanup(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        "leoworld_control_center.core.session_automation.QProcess",
+        "zephyr.core.session_automation.QProcess",
         type(
             "QProcessProxy",
             (),

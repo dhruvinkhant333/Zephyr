@@ -8,12 +8,12 @@ import tarfile
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.downloads import (
+from zephyr.core.downloads import (
     extract_jre_tarball_safely,
     validate_https_url,
     write_bytes_verified_atomic,
 )
-from leoworld_control_center.core.server_creator import (
+from zephyr.core.server_creator import (
     ADOPTIUM_LATEST_URL_TMPL,
     FABRIC_INSTALLER_URL,
     FABRIC_LOADER_URL,
@@ -29,11 +29,11 @@ from leoworld_control_center.core.server_creator import (
     resolve_paper_artifact,
     resolve_vanilla_artifact,
 )
-from leoworld_control_center.models.provisioning import (
+from zephyr.models.provisioning import (
     CreateServerRequest,
     DownloadArtifact,
 )
-from leoworld_control_center.ui.components.create_server_dialog import (
+from zephyr.ui.components.create_server_dialog import (
     CreateServerDialog,
 )
 

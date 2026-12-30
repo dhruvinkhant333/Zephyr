@@ -1,14 +1,14 @@
 """Tests for read-only host memory parsing, Host+Play headroom, and server readiness."""
 
-from leoworld_control_center.core.host_resources import (
+from zephyr.core.host_resources import (
     DEFAULT_HOST_PLAY_MIN_AVAILABLE_BYTES,
     classify_server_readiness,
     evaluate_host_play_headroom,
     parse_meminfo,
     read_host_memory,
 )
-from leoworld_control_center.models.performance import HostMemoryStatus
-from leoworld_control_center.models.server_status import (
+from zephyr.models.performance import HostMemoryStatus
+from zephyr.models.server_status import (
     ServerProcessHealth,
     ServerReadiness,
     ServerStatus,
