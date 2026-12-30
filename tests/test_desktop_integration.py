@@ -8,16 +8,30 @@ from zephyr.app import configure_application, resolve_app_icon
 
 
 def test_app_version_and_desktop_metadata(qapp):
-    assert __version__ == "0.6.0"
+    assert __version__ == "1.0.0"
     assert APP_ID == "io.github.dhruvinkhant333.Zephyr"
 
     icon = configure_application(qapp)
     assert qapp.desktopFileName() == APP_ID
     assert qapp.applicationName() == "Zephyr"
     assert qapp.organizationName() == "Zephyr"
-    assert qapp.applicationVersion() == "0.6.0"
+    assert qapp.applicationVersion() == "1.0.0"
     assert not icon.isNull()
     assert not resolve_app_icon().isNull()
+
+
+def test_checkbox_indicator_stylesheet_rules():
+    from zephyr.ui.styles.theme import build_stylesheet
+
+    for theme_name in ("obsidian", "slate"):
+        css = build_stylesheet(theme_name)
+        assert "QCheckBox::indicator" in css
+        assert "QCheckBox::indicator:unchecked" in css
+        assert "QCheckBox::indicator:unchecked:hover" in css
+        assert "QCheckBox::indicator:checked" in css
+        assert "QCheckBox::indicator:disabled" in css
+        assert "width: 16px;" in css
+        assert "height: 16px;" in css
 
 
 def test_packaging_files_exist_and_desktop_entry_validates():
