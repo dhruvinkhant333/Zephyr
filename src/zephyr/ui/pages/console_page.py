@@ -218,10 +218,12 @@ class ConsolePage(BasePage):
             self.follow_button.setEnabled(True)
             self.follow_button.setText("Stop Follow" if self._following else "Follow Live")
         self._update_quick_action_buttons()
+        self._update_stream_badge()
 
     def set_server_active(self, active: bool) -> None:
         self._server_active = bool(active)
         self._update_quick_action_buttons()
+        self._update_stream_badge()
 
     def _update_quick_action_buttons(self) -> None:
         can_send = self._managed_mode and self._server_active
@@ -280,6 +282,11 @@ class ConsolePage(BasePage):
     def _update_stream_badge(self) -> None:
         if self._paused:
             self.stream_badge.set_state("Paused", "warning")
+        elif self._managed_mode:
+            if self._server_active:
+                self.stream_badge.set_state("Running", "success")
+            else:
+                self.stream_badge.set_state("Stopped", "neutral")
         elif self._following:
             self.stream_badge.set_state("Following", "success")
         else:

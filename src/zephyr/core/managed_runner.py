@@ -18,6 +18,7 @@ from zephyr.core.java_runtime import (
 )
 from zephyr.core.logs import split_log_lines
 from zephyr.core.process import redact_sensitive_text
+from zephyr.core.server_diagnostics import read_proc_metrics
 from zephyr.models.profile import ServerProfile, validate_server_jar
 from zephyr.models.runtime import JavaRuntimeInfo
 from zephyr.models.server_status import (
@@ -160,6 +161,16 @@ class ManagedServerRunner(QObject):
     def current_status(self) -> ServerStatus:
         name = self._profile.name if self._profile is not None else "Managed Server"
         pid = self._last_pid if self.is_running else None
+        cpu_nsec: int | None = None
+        tasks_current: int | None = None
+        if pid is not None and pid > 0:
+            proc_info = read_proc_metrics(pid)
+            raw_cpu = proc_info.get("cpu_usage_nsec")
+            if isinstance(raw_cpu, int):
+                cpu_nsec = raw_cpu
+            raw_threads = proc_info.get("threads")
+            if isinstance(raw_threads, int):
+                tasks_current = raw_threads
         return ServerStatus(
             unit_name=f"{name} (managed)",
             description="Direct managed Java server process",
@@ -167,11 +178,13 @@ class ManagedServerRunner(QObject):
             active_state=self._active_state,
             sub_state=self._sub_state,
             unit_file_state="managed_process",
-            main_pid=pid,
+            main_pid=str(pid) if (pid is not None and pid > 0) else "0",
             active_enter_timestamp=self._active_enter_ts,
             inactive_enter_timestamp=self._inactive_enter_ts,
             exec_main_status=self._exec_main_status,
             result=self._result,
+            cpu_usage_nsec=cpu_nsec,
+            tasks_current=tasks_current,
         )
 
     def emit_status(self) -> None:
@@ -298,15 +311,15 @@ class ManagedServerRunner(QObject):
             return self._stop_process(restart=True)
         return self._start_process()
 
-    def _start_process(self) -> bool:
-        if self.is_running:
+    def _start_process(self, *, action_label: str = "start") -> bool:
+        if self.is_running or self._active_state in {"activating", "active", "deactivating"}:
             self.operation_state_changed.emit("rejected", "Managed server is already running.")
             return False
         assert self._profile is not None
         ok, err, server_dir, jar_rel, runtime = self._validate_launch(self._profile)
         if not ok or server_dir is None or jar_rel is None or runtime is None:
             self._finish_operation(
-                "start",
+                action_label,
                 OperationOutcome.COMMAND_FAILED,
                 err,
                 success=False,
@@ -325,7 +338,7 @@ class ManagedServerRunner(QObject):
         self._process = proc
         self._stdout_remainder = ""
         self._stderr_remainder = ""
-        self._pending_action = "start"
+        self._pending_action = action_label
         self._restart_after_stop = False
         self._stop_stage = ""
         self._active_state = "activating"
@@ -333,8 +346,9 @@ class ManagedServerRunner(QObject):
         self._exec_main_status = ""
         self._result = ""
 
+        verb = "Restarting" if action_label == "restart" else "Starting"
         self.operation_state_changed.emit(
-            "requesting", f"Starting {self._profile.name}..."
+            "requesting", f"{verb} {self._profile.name}..."
         )
         self.emit_status()
         proc.start(program, args)
@@ -447,12 +461,14 @@ class ManagedServerRunner(QObject):
         self._sub_state = "running"
         self._active_enter_ts = _iso_now()
         self.emit_status()
-        if self._pending_action == "start":
+        if self._pending_action in {"start", "restart"}:
+            action = self._pending_action
             name = self._profile.name if self._profile else "Managed server"
+            verb = "Restarted" if action == "restart" else "Started"
             self._finish_operation(
-                "start",
+                action,
                 OperationOutcome.VERIFIED,
-                f"Started {name} (PID {self._last_pid})." if self._last_pid else f"Started {name}.",
+                f"{verb} {name} (PID {self._last_pid})." if self._last_pid else f"{verb} {name}.",
                 success=True,
             )
 
@@ -460,7 +476,8 @@ class ManagedServerRunner(QObject):
         if error != QProcess.ProcessError.FailedToStart:
             return
         self._stop_timer.stop()
-        err_text = self._process.errorString() if self._process else "Process failed to start."
+        old_proc = self._process
+        err_text = old_proc.errorString() if old_proc else "Process failed to start."
         self._active_state = "failed"
         self._sub_state = "failed"
         self._result = "exit-code"
@@ -468,6 +485,8 @@ class ManagedServerRunner(QObject):
         self._inactive_enter_ts = _iso_now()
         self._process = None
         self._last_pid = None
+        if old_proc is not None:
+            old_proc.deleteLater()
         self.emit_status()
         self._finish_operation(
             self._pending_action or "start",
@@ -518,7 +537,7 @@ class ManagedServerRunner(QObject):
         if should_restart:
             self._stop_stage = ""
             self._pending_action = None
-            self._start_process()
+            self._start_process(action_label="restart")
             return
 
         action = self._pending_action or "stop"

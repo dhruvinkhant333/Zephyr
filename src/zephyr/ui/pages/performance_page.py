@@ -309,7 +309,7 @@ class PerformancePage(BasePage):
             )
         else:
             self.cpu_stats_label.setText(
-                "Instantaneous cgroup CPU % unavailable until 2+ active intervals are observed."
+                "Instantaneous interval CPU % unavailable until 2+ active intervals are observed."
             )
 
         self.mem_chart.set_series(

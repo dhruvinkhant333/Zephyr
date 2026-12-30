@@ -45,6 +45,7 @@ class ServerPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
+        self._managed_mode = False
         self.state_badge = StatusBadge("Checking", "neutral")
         self.control_card = Card("SERVICE LIFECYCLE", accessory=self.state_badge)
 
@@ -167,7 +168,48 @@ class ServerPage(BasePage):
         self.page_layout.addWidget(self.safety_card)
         self.page_layout.addStretch()
 
+    def _apply_mode_copy(self, managed: bool) -> None:
+        if managed == self._managed_mode:
+            return
+        self._managed_mode = managed
+        if managed:
+            self.header.subtitle_label.setText(
+                "Inspect direct managed Java process state and run guarded Start, Stop, or Restart operations."
+            )
+            self.details_card.set_heading("MANAGED PROCESS TELEMETRY")
+            self.details_kv.set_label("unit", "Server Name")
+            self.details_kv.set_label("unit_file", "Runner Mode")
+            self.details_kv.set_label("started", "Started At")
+            self.details_kv.set_label("stopped", "Last Stopped At")
+            self.health_kv.set_label("cgroup_mem", "Cgroup Memory (N/A in managed mode)")
+            self.safety_kv.set_value(
+                "guarantees",
+                "Managed directly by Zephyr via QProcess; graceful stdin 'stop' -> SIGTERM -> SIGKILL fallback.",
+            )
+            self.refresh_button.setAccessibleDescription(
+                "Re-query managed process status, /proc health metrics, and server configuration."
+            )
+        else:
+            self.header.subtitle_label.setText(
+                "Inspect systemd unit state and run guarded Start, Stop, or Restart operations."
+            )
+            self.details_card.set_heading("SYSTEMD UNIT TELEMETRY")
+            self.details_kv.set_label("unit", "Unit Name")
+            self.details_kv.set_label("unit_file", "UnitFileState")
+            self.details_kv.set_label("started", "ActiveEnterTimestamp")
+            self.details_kv.set_label("stopped", "InactiveEnterTimestamp")
+            self.health_kv.set_label("cgroup_mem", "Cgroup Memory (Current / Peak)")
+            self.safety_kv.set_value(
+                "guarantees",
+                "Managed exclusively via systemd --user; never kills Java directly or edits configs.",
+            )
+            self.refresh_button.setAccessibleDescription(
+                "Re-query systemd unit status, process health, and server configuration."
+            )
+
     def update_server(self, status: ServerStatus) -> None:
+        is_managed = status.unit_file_state == "managed_process"
+        self._apply_mode_copy(is_managed)
         self.state_heading.setText(
             f"{status.active_state.upper()}  ·  {status.sub_state}"
         )
@@ -191,7 +233,10 @@ class ServerPage(BasePage):
         )
         cur_mem = format_bytes(status.memory_current_bytes)
         peak_mem = format_bytes(status.memory_peak_bytes)
-        self.health_kv.set_value("cgroup_mem", f"{cur_mem} / {peak_mem}")
+        if is_managed and status.memory_current_bytes is None and status.memory_peak_bytes is None:
+            self.health_kv.set_value("cgroup_mem", "Not applicable (uses process RSS above)")
+        else:
+            self.health_kv.set_value("cgroup_mem", f"{cur_mem} / {peak_mem}")
         if status.cpu_time_seconds is not None:
             self.health_kv.set_value(
                 "cpu_time", format_duration_seconds(status.cpu_time_seconds)
@@ -307,8 +352,12 @@ class ServerPage(BasePage):
         self.restart_button.setEnabled(can_stop)
 
     def set_operation_feedback(self, message: str, tone: str = "info") -> None:
+        default_msg = (
+            "Idle. All lifecycle controls require confirmation and verify process state."
+            if self._managed_mode
+            else "Idle. All lifecycle controls require confirmation and verify systemd state."
+        )
         self.operation_banner.set_message(
-            message
-            or "Idle. All lifecycle controls require confirmation and verify systemd state.",
+            message or default_msg,
             tone if message else "info",
         )

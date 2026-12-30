@@ -37,7 +37,7 @@ class StatusBadge(QLabel):
         self.set_state(text, tone)
 
     def set_state(self, text: str, tone: str = "neutral") -> None:
-        self.setText(text)
+        self.setText("" if text is None else str(text))
         self.setProperty("tone", tone)
         polish_widget(self)
 
@@ -116,10 +116,11 @@ class MetricTile(QFrame):
         self.subtitle_label.setVisible(bool(subtitle))
 
     def set_value(self, value: str, subtitle: str | None = None) -> None:
-        self.value_label.setText(value)
+        self.value_label.setText("" if value is None else str(value))
         if subtitle is not None:
-            self.subtitle_label.setText(subtitle)
-            self.subtitle_label.setVisible(bool(subtitle))
+            sub = str(subtitle)
+            self.subtitle_label.setText(sub)
+            self.subtitle_label.setVisible(bool(sub))
 
 
 class InfoBanner(QFrame):
@@ -189,7 +190,8 @@ class KeyValueGrid(QWidget):
 
     def set_value(self, key: str, value: str) -> None:
         if key in self._values:
-            self._values[key].setText(value or "—")
+            text = "" if value is None else str(value)
+            self._values[key].setText(text or "—")
 
     def set_label(self, key: str, label_text: str) -> None:
         if key in self._key_labels:

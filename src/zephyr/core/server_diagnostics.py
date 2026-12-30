@@ -1,9 +1,12 @@
 import json
+import os
+from pathlib import Path
 import struct
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 
+from zephyr.core.host_resources import read_host_memory
 from zephyr.core.process import AsyncCommandRunner, CommandResult
 from zephyr.models.server_status import ServerProcessHealth
 
@@ -152,6 +155,108 @@ def parse_ps_output(output: str) -> dict[str, object]:
     return {}
 
 
+def read_proc_metrics(
+    pid: int,
+    *,
+    proc_root: Path = Path("/proc"),
+) -> dict[str, object]:
+    """Read live Linux process metrics safely from /proc/<pid>/stat without spawning subprocesses."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return {}
+
+    stat_path = proc_root / str(pid) / "stat"
+    try:
+        raw_stat = stat_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+
+    open_idx = raw_stat.find("(")
+    close_idx = raw_stat.rfind(")")
+    if open_idx < 0 or close_idx <= open_idx:
+        return {}
+
+    comm = raw_stat[open_idx + 1 : close_idx].strip()
+    rest = raw_stat[close_idx + 2 :].split()
+    if len(rest) < 22:
+        return {}
+
+    try:
+        proc_state = rest[0]
+        utime_ticks = int(rest[11])
+        stime_ticks = int(rest[12])
+        threads = int(rest[17])
+        starttime_ticks = int(rest[19])
+        rss_pages = int(rest[21])
+        clk_tck = os.sysconf("SC_CLK_TCK")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, IndexError, OSError):
+        return {}
+
+    if clk_tck <= 0 or page_size <= 0:
+        return {}
+
+    total_cpu_ticks = max(0, utime_ticks + stime_ticks)
+    cpu_usage_nsec = int((total_cpu_ticks / clk_tck) * 1_000_000_000)
+    rss_bytes = max(0, rss_pages) * page_size
+
+    uptime_seconds: int | None = None
+    cpu_percent: float | None = None
+    try:
+        uptime_text = (proc_root / "uptime").read_text(encoding="utf-8", errors="replace")
+        sys_uptime = float(uptime_text.strip().split()[0])
+        elapsed = sys_uptime - (starttime_ticks / clk_tck)
+        if elapsed >= 0:
+            uptime_seconds = int(elapsed)
+            cpu_percent = round(
+                ((total_cpu_ticks / clk_tck) / max(elapsed, 1.0)) * 100.0, 1
+            )
+    except (OSError, ValueError, IndexError):
+        pass
+
+    mem_percent: float | None = None
+    meminfo_path = proc_root / "meminfo"
+    host_mem = read_host_memory(meminfo_path) if meminfo_path.exists() else read_host_memory()
+    if host_mem.total_bytes and host_mem.total_bytes > 0:
+        mem_percent = round((rss_bytes / host_mem.total_bytes) * 100.0, 1)
+
+    return {
+        "pid": pid,
+        "process_name": comm,
+        "is_java": comm == "java",
+        "proc_state": proc_state,
+        "cpu_percent": cpu_percent,
+        "mem_percent": mem_percent,
+        "rss_bytes": rss_bytes,
+        "uptime_seconds": uptime_seconds,
+        "threads": threads if threads >= 0 else None,
+        "cpu_usage_nsec": cpu_usage_nsec,
+    }
+
+
+def _merge_proc_fallback(
+    ps_data: dict[str, object],
+    proc_data: dict[str, object],
+) -> dict[str, object]:
+    """Use ps fields when present and fill missing values from /proc/<pid>."""
+    if not ps_data:
+        return dict(proc_data)
+    merged = dict(ps_data)
+    for key in (
+        "pid",
+        "process_name",
+        "is_java",
+        "proc_state",
+        "cpu_percent",
+        "mem_percent",
+        "rss_bytes",
+        "uptime_seconds",
+        "threads",
+    ):
+        if merged.get(key) is None and proc_data.get(key) is not None:
+            merged[key] = proc_data[key]
+    return merged
+
+
 class ServerDiagnosticsService(QObject):
     """Read-only Java process health and localhost SLP player count inspector."""
 
@@ -161,11 +266,21 @@ class ServerDiagnosticsService(QObject):
         super().__init__(parent)
         self._runner = AsyncCommandRunner(self)
         self._in_flight = False
+        self._generation = 0
         self._active_socket: QTcpSocket | None = None
 
     @property
     def has_running_processes(self) -> bool:
         return self._runner.has_running_processes
+
+    def _abort_in_flight(self) -> None:
+        self._generation += 1
+        self._in_flight = False
+        if self._active_socket is not None:
+            sock = self._active_socket
+            self._active_socket = None
+            sock.abort()
+            sock.deleteLater()
 
     def refresh(
         self,
@@ -174,10 +289,8 @@ class ServerDiagnosticsService(QObject):
         port: int = 25565,
         enable_status: bool | None = True,
     ) -> bool:
-        if self._in_flight:
-            return False
-
         if not is_active or not main_pid or main_pid <= 0:
+            self._abort_in_flight()
             self.diagnostics_received.emit(
                 ServerProcessHealth(
                     slp_available=False if not is_active else None,
@@ -190,8 +303,14 @@ class ServerDiagnosticsService(QObject):
             )
             return True
 
+        if self._in_flight:
+            return False
+
+        self._generation += 1
+        gen = self._generation
         self._in_flight = True
         should_slp = enable_status is not False
+        proc_fallback = read_proc_metrics(main_pid)
         state: dict[str, object] = {
             "ps": {},
             "slp": None,
@@ -205,10 +324,13 @@ class ServerDiagnosticsService(QObject):
         }
 
         def maybe_finish() -> None:
+            if gen != self._generation:
+                return
             if not (state["ps_done"] and state["slp_done"]):
                 return
             self._in_flight = False
-            ps_data: dict[str, object] = state["ps"]  # type: ignore[assignment]
+            ps_raw: dict[str, object] = state["ps"]  # type: ignore[assignment]
+            ps_data = _merge_proc_fallback(ps_raw, proc_fallback)
             slp_data = state["slp"]
             slp_avail = bool(slp_data is not None)
             health = ServerProcessHealth(
@@ -252,6 +374,8 @@ class ServerDiagnosticsService(QObject):
             self.diagnostics_received.emit(health)
 
         def on_ps(res: CommandResult) -> None:
+            if gen != self._generation:
+                return
             if res.succeeded:
                 state["ps"] = parse_ps_output(res.stdout)
             state["ps_done"] = True
@@ -269,7 +393,7 @@ class ServerDiagnosticsService(QObject):
         )
 
         if should_slp:
-            self._query_localhost_slp(port, state, maybe_finish)
+            self._query_localhost_slp(port, state, maybe_finish, gen)
 
         return True
 
@@ -278,6 +402,7 @@ class ServerDiagnosticsService(QObject):
         port: int,
         state: dict[str, object],
         on_done,
+        generation: int | None = None,
     ) -> None:
         socket = QTcpSocket(self)
         self._active_socket = socket
@@ -296,6 +421,8 @@ class ServerDiagnosticsService(QObject):
                 self._active_socket = None
             socket.abort()
             socket.deleteLater()
+            if generation is not None and generation != self._generation:
+                return
             state["slp"] = parsed
             state["slp_note"] = note
             state["slp_done"] = True
@@ -338,8 +465,5 @@ class ServerDiagnosticsService(QObject):
         socket.connectToHost("127.0.0.1", port)
 
     def cleanup(self) -> None:
-        if self._active_socket is not None:
-            self._active_socket.abort()
-            self._active_socket.deleteLater()
-            self._active_socket = None
+        self._abort_in_flight()
         self._runner.terminate_all()
