@@ -20,6 +20,9 @@ VALID_MEM_WARN_MIB = (1024, 1536, 1800, 2048, 3072)
 VALID_MEM_CRIT_MIB = (1536, 2048, 2200, 2560, 4096)
 VALID_SUSTAINED_SAMPLES = (2, 3, 5, 10)
 VALID_NOTIFICATION_COOLDOWNS = (60, 300, 900, 1800)
+DEFAULT_STANDALONE_BACKUP_RETENTION = 7
+MIN_STANDALONE_BACKUP_RETENTION = 0
+MAX_STANDALONE_BACKUP_RETENTION = 100
 DEFAULT_OWNER_USERNAME = ""
 _MC_USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{1,32}$")
 
@@ -35,6 +38,7 @@ class AppSettings:
     keep_awake_during_session: bool = True
     auto_stop_empty_minutes: int = 0
     backup_on_stop_enabled: bool = False
+    standalone_backup_retention: int = DEFAULT_STANDALONE_BACKUP_RETENTION
     refresh_interval_seconds: int = 5
     log_history_lines: int = 500
     log_auto_follow: bool = True
@@ -154,6 +158,17 @@ class AppSettings:
         ):
             cooldown = 300
 
+        raw_retention = raw.get(
+            "standalone_backup_retention", DEFAULT_STANDALONE_BACKUP_RETENTION
+        )
+        if not isinstance(raw_retention, int) or isinstance(raw_retention, bool):
+            standalone_retention = DEFAULT_STANDALONE_BACKUP_RETENTION
+        else:
+            standalone_retention = max(
+                MIN_STANDALONE_BACKUP_RETENTION,
+                min(raw_retention, MAX_STANDALONE_BACKUP_RETENTION),
+            )
+
         return cls(
             theme=theme,
             ui_mode=ui_mode,
@@ -162,6 +177,7 @@ class AppSettings:
             keep_awake_during_session=_bool_pref("keep_awake_during_session", True),
             auto_stop_empty_minutes=auto_stop_empty,
             backup_on_stop_enabled=_bool_pref("backup_on_stop_enabled", False),
+            standalone_backup_retention=standalone_retention,
             refresh_interval_seconds=refresh,
             log_history_lines=log_lines,
             log_auto_follow=auto_follow,
@@ -192,6 +208,7 @@ class AppSettings:
             "keep_awake_during_session": self.keep_awake_during_session,
             "auto_stop_empty_minutes": self.auto_stop_empty_minutes,
             "backup_on_stop_enabled": self.backup_on_stop_enabled,
+            "standalone_backup_retention": self.standalone_backup_retention,
             "refresh_interval_seconds": self.refresh_interval_seconds,
             "log_history_lines": self.log_history_lines,
             "log_auto_follow": self.log_auto_follow,

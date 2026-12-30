@@ -226,7 +226,10 @@ class MainWindow(QMainWindow):
             ),
         )
         self.tunnel_service.set_profile_id(active_profile.profile_id)
-        self.standalone_backup_service = StandaloneBackupService(parent=self)
+        self.standalone_backup_service = StandaloneBackupService(
+            parent=self,
+            retention_count=self._settings.standalone_backup_retention,
+        )
 
         self._auto_start = auto_start
         self._operation_busy = False
@@ -1639,6 +1642,10 @@ class MainWindow(QMainWindow):
                 )
         if not settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
+        if hasattr(self, "standalone_backup_service"):
+            self.standalone_backup_service.set_retention_count(
+                settings.standalone_backup_retention
+            )
         self._sync_keep_awake()
         self._evaluate_empty_server()
         if hasattr(self, "refresh_timer"):

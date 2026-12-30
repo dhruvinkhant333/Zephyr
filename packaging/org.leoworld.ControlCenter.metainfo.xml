@@ -3,9 +3,8 @@
   <id>org.leoworld.ControlCenter</id>
   <metadata_license>FSFAP</metadata_license>
   <project_license>MIT</project_license>
-  <!-- Pending owner decision before publication:
-       <url type="homepage">...</url>
-  -->
+  <url type="homepage">https://github.com/dhruvinkhant333/Zephyr</url>
+  <url type="bugtracker">https://github.com/dhruvinkhant333/Zephyr/issues</url>
   <developer id="org.leoworld">
     <name>LeoWorld</name>
   </developer>
@@ -30,6 +29,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.1" date="2026-12-30">
+      <description>
+        <p>Zephyr v0.4.1: Added safe, opt-out standalone backup snapshot retention pruning (default 7 snapshots, 0 = keep all) with symlink and protected-snapshot guards, synced public Zephyr repository URLs and Code of Conduct branding while preserving package/App-ID compatibility, and updated release metadata.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-29">
       <description>
         <p>Zephyr v0.4.0: Universal Server Profiles (Create/Import any local server), direct Managed Java Runner with auto-Java detection and ZGC/Aikar JVM presets, Create Server Wizard (Paper Fill v3, Fabric Meta v2, Vanilla + optional Adoptium JRE), curated SHA-512 Modrinth Essentials, built-in playitd --ipc stdio tunnel with offline-mode whitelist safety gate, and standalone non-destructive reflink backups.</p>

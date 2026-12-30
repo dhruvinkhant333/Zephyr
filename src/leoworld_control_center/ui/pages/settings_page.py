@@ -34,7 +34,10 @@ from leoworld_control_center.models.config_edits import (
 from leoworld_control_center.models.profile import ServerProfile, validate_server_jar
 from leoworld_control_center.models.runtime import JvmPreset
 from leoworld_control_center.models.settings import (
+    DEFAULT_STANDALONE_BACKUP_RETENTION,
     HARDWARE_PROFILE_LABELS,
+    MAX_STANDALONE_BACKUP_RETENTION,
+    MIN_STANDALONE_BACKUP_RETENTION,
     VALID_AUTO_STOP_EMPTY_MINUTES,
     VALID_CPU_CRIT_THRESHOLDS,
     VALID_CPU_WARN_THRESHOLDS,
@@ -157,9 +160,24 @@ class SettingsPage(BasePage):
         )
         self.backup_on_stop_check.toggled.connect(self._emit_settings)
 
+        self.standalone_retention_spin = QSpinBox()
+        self.standalone_retention_spin.setRange(
+            MIN_STANDALONE_BACKUP_RETENTION,
+            MAX_STANDALONE_BACKUP_RETENTION,
+        )
+        self.standalone_retention_spin.setValue(DEFAULT_STANDALONE_BACKUP_RETENTION)
+        self.standalone_retention_spin.setSpecialValueText("Keep all (disabled)")
+        self.standalone_retention_spin.setSuffix(" snapshots")
+        self.standalone_retention_spin.setAccessibleName("Standalone backup retention")
+        self.standalone_retention_spin.setAccessibleDescription(
+            "Maximum number of timestamped standalone backup snapshots to keep per managed server (0 keeps all snapshots)."
+        )
+        self.standalone_retention_spin.valueChanged.connect(self._emit_settings)
+
         auto_form.addRow("Sleep Protection", self.keep_awake_check)
         auto_form.addRow("Auto-Stop on Empty", self.auto_stop_empty_combo)
         auto_form.addRow("Backup on Stop", self.backup_on_stop_check)
+        auto_form.addRow("Standalone Backup Retention", self.standalone_retention_spin)
         self.session_auto_card.body_layout.addLayout(auto_form)
         self.page_layout.addWidget(self.session_auto_card)
 
@@ -903,6 +921,7 @@ class SettingsPage(BasePage):
 
             self.keep_awake_check.setChecked(settings.keep_awake_during_session)
             self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
+            self.standalone_retention_spin.setValue(settings.standalone_backup_retention)
             self.notifications_enabled_check.setChecked(settings.notifications_enabled)
             self.tray_icon_enabled_check.setChecked(settings.tray_icon_enabled)
             self.notify_server_crash_check.setChecked(settings.notify_server_crash)
@@ -983,6 +1002,7 @@ class SettingsPage(BasePage):
                 self.auto_stop_empty_combo.currentData() or 0
             ),
             "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
+            "standalone_backup_retention": self.standalone_retention_spin.value(),
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),
             "log_auto_follow": self.auto_follow_check.isChecked(),

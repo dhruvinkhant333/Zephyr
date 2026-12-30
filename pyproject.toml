@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leoworld-control-center"
-version = "0.4.0"
+version = "0.4.1"
 description = "Zephyr — local-first Linux Minecraft Host+Play Hub built with Python and PySide6"
 readme = "README.md"
 license = "MIT"
@@ -14,6 +14,11 @@ dependencies = ["PySide6>=6.6"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+
+[project.urls]
+Homepage = "https://github.com/dhruvinkhant333/Zephyr"
+Repository = "https://github.com/dhruvinkhant333/Zephyr"
+Issues = "https://github.com/dhruvinkhant333/Zephyr/issues"
 
 [project.scripts]
 leoworld-cc = "leoworld_control_center.app:main"
