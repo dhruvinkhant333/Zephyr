@@ -237,8 +237,12 @@ class AsyncCommandRunner(QObject):
 
     def terminate_all(self) -> None:
         for proc in list(self._processes):
+            proc.blockSignals(True)
             if proc.state() != QProcess.ProcessState.NotRunning:
                 proc.terminate()
                 if not proc.waitForFinished(500):
                     proc.kill()
                     proc.waitForFinished(500)
+            proc.blockSignals(False)
+            if proc in self._processes:
+                self._processes.remove(proc)

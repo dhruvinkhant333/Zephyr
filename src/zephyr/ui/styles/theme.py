@@ -1,4 +1,10 @@
 from dataclasses import dataclass
+from pathlib import Path
+
+
+_CHECK_ICON_PATH = (
+    Path(__file__).resolve().parent.parent.parent / "assets" / "check.svg"
+)
 
 
 @dataclass(frozen=True)
@@ -82,6 +88,11 @@ def get_palette(theme_name: str) -> ThemePalette:
 
 def build_stylesheet(theme_name: str = "obsidian") -> str:
     p = get_palette(theme_name)
+    check_icon_rule = (
+        f"image: url({_CHECK_ICON_PATH.as_posix()});"
+        if _CHECK_ICON_PATH.is_file()
+        else ""
+    )
     return f"""
         QMainWindow, QDialog {{
             background-color: {p.canvas};
@@ -393,11 +404,13 @@ def build_stylesheet(theme_name: str = "obsidian") -> str:
         QCheckBox::indicator:checked {{
             border: 1px solid {p.accent};
             background-color: {p.accent};
+            {check_icon_rule}
         }}
 
         QCheckBox::indicator:checked:hover {{
             border: 1px solid {p.accent_hover};
             background-color: {p.accent_hover};
+            {check_icon_rule}
         }}
 
         QCheckBox::indicator:disabled {{
@@ -408,6 +421,7 @@ def build_stylesheet(theme_name: str = "obsidian") -> str:
         QCheckBox::indicator:checked:disabled {{
             border: 1px solid #4b5563;
             background-color: {p.elevated};
+            {check_icon_rule}
         }}
 
         QPlainTextEdit#logViewer {{

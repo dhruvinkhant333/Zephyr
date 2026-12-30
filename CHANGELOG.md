@@ -2,7 +2,17 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.1.1` is prepared on branch `fix/v1.1.1-backup-health`, pending owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`, `1.1.1`). `1.2.0` is prepared on branch `dev`, pending owner review, commit, tag, and GitHub release.
+
+## [1.2.0] - 2026-12-30 (Prepared — `dev`)
+
+### Added
+- **In-App Beginner-Friendly User Guide (`GuidePage`):** Added a clean, read-only, scrollable **User Guide** tab (`src/zephyr/ui/pages/guide_page.py`) visible in both **Simple Mode** and **Advanced Mode**, covering Quick Start, Daily Play Flow, Playing with Friends, Backups & Safe Restore, Simple vs. Advanced tabs, and Quick Troubleshooting in plain everyday English without breaking existing `Alt+1`–`Alt+0` shortcuts.
+
+### Fixed
+- **Managed Process Lifecycle & Status Sync:** Fixed the `TypeError` in `MainWindow._apply_server_status()` caused by `ManagedServerRunner.current_status()` passing `main_pid` as `int | None` instead of `str`, added defensive coercion in `ServerStatus` and UI display components (`StatusBadge`, `MetricTile`, `KeyValueGrid`), moved the `"Refreshing system information..."` status bar message before synchronous `emit_status()`, fixed the `Live Console` running/stopped badge and quick actions sync, blocked double-clicks during `activating`/`deactivating`/`reloading` transitions, and prevented `managed_process` profiles from querying systemd backup units.
+- **`/proc/<pid>` Telemetry, Multi-Core CPU Normalization & 30s Startup Grace:** Added read-only `read_proc_metrics()` (`src/zephyr/core/server_diagnostics.py`) as a subprocess-free `/proc/<pid>` fallback and source for `cpu_usage_nsec`/`tasks_current` in `managed_process` mode, normalized multi-core CPU % against logical host CPU count (`os.cpu_count()`) for overload alerts and charts (showing unambiguous host % + raw % labels), added a 30-second startup warm-up grace window to prevent false-positive `CRITICAL` CPU alerts during JVM boot, scaled default memory thresholds (`1800 / 2200 MiB`) proportionally for `managed_process` profiles over 2 GiB, and cleaned up remaining stale systemd labels on `PerformancePage` and the `Live Console` sidebar tooltip.
+- **PySide6 6.12 Teardown `SIGBUS` & Checkbox Checkmarks:** Blocked signals during forced `AsyncCommandRunner.terminate_all()` teardown to prevent `DeferredDelete` `SIGBUS` crashes on PySide6 6.12 / Qt 6.12, and added `src/zephyr/assets/check.svg` so checked checkboxes render crisp white checkmarks on dark themes.
 
 ## [1.1.1] - 2026-12-30 (Prepared — `fix/v1.1.1-backup-health`)
 

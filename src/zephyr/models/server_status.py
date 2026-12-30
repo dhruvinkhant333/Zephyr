@@ -89,6 +89,33 @@ class ServerStatus:
     tasks_current: int | None = None
     n_restarts: int | None = None
 
+    def __post_init__(self) -> None:
+        raw_pid = self.main_pid
+        if raw_pid is None or isinstance(raw_pid, bool):
+            norm_pid = "0"
+        else:
+            norm_pid = str(raw_pid).strip() or "0"
+        object.__setattr__(self, "main_pid", norm_pid)
+
+        for field_name, default in (
+            ("unit_name", "minecraft-server.service"),
+            ("description", ""),
+            ("load_state", "unknown"),
+            ("active_state", "unknown"),
+            ("sub_state", "unknown"),
+            ("unit_file_state", "unknown"),
+            ("exec_main_status", ""),
+            ("exec_main_code", ""),
+            ("result", ""),
+            ("active_enter_timestamp", ""),
+            ("inactive_enter_timestamp", ""),
+        ):
+            val = getattr(self, field_name)
+            norm = default if val is None else str(val)
+            if not norm and default:
+                norm = default
+            object.__setattr__(self, field_name, norm)
+
     @property
     def is_active(self) -> bool:
         return self.active_state == "active"
@@ -99,14 +126,15 @@ class ServerStatus:
 
     @property
     def display_pid(self) -> str:
-        if not self.main_pid or self.main_pid == "0":
+        raw = str(self.main_pid or "").strip()
+        if not raw or raw == "0":
             return "—"
-        return self.main_pid
+        return raw
 
     @property
     def numeric_pid(self) -> int | None:
         try:
-            pid = int(self.main_pid)
+            pid = int(str(self.main_pid).strip())
             return pid if pid > 0 else None
         except (TypeError, ValueError):
             return None

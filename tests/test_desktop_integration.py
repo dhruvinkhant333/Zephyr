@@ -8,14 +8,14 @@ from zephyr.app import configure_application, resolve_app_icon, resolve_app_icon
 
 
 def test_app_version_and_desktop_metadata(qapp):
-    assert __version__ == "1.1.1"
+    assert __version__ == "1.2.0"
     assert APP_ID == "io.github.dhruvinkhant333.Zephyr"
 
     icon = configure_application(qapp)
     assert qapp.desktopFileName() == APP_ID
     assert qapp.applicationName() == "Zephyr"
     assert qapp.organizationName() == "Zephyr"
-    assert qapp.applicationVersion() == "1.1.1"
+    assert qapp.applicationVersion() == "1.2.0"
     assert not icon.isNull()
     assert not resolve_app_icon().isNull()
 

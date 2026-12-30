@@ -26,6 +26,7 @@ NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("storage", "Storage", "Read-only filesystem, Btrfs, and backup usage"),
     ("network", "Network", "Read-only Tailscale and local port diagnostics"),
     ("settings", "Settings", "Application preferences, Host+Play presets, and diagnostics"),
+    ("guide", "User Guide", "Plain-language tips for starting, sharing, backing up, and troubleshooting"),
 )
 
 SIMPLE_NAV_KEYS: frozenset[str] = frozenset({
@@ -33,6 +34,7 @@ SIMPLE_NAV_KEYS: frozenset[str] = frozenset({
     "players",
     "backups",
     "settings",
+    "guide",
 })
 
 
@@ -206,6 +208,19 @@ class SidebarNav(QFrame):
         button = self._buttons.get(key)
         if button is not None:
             button.setChecked(True)
+
+    def set_console_mode(self, managed: bool) -> None:
+        """Update Live Console navigation tooltip/description for the active runner mode."""
+        btn = self._buttons.get("console")
+        if btn is None:
+            return
+        desc = (
+            "Managed process output viewer"
+            if managed
+            else "Read-only systemd journal viewer"
+        )
+        btn.setAccessibleDescription(desc)
+        btn.setToolTip(f"{desc} (Alt+4)")
 
     def button_for(self, key: str) -> QPushButton | None:
         return self._buttons.get(key)

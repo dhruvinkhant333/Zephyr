@@ -685,6 +685,10 @@ class OverviewPage(BasePage):
             )
 
     def update_server(self, status: ServerStatus) -> None:
+        is_managed = status.unit_file_state == "managed_process"
+        self.server_kv.set_label(
+            "unit", "Server Runner" if is_managed else "Systemd Unit"
+        )
         self.server_kv.set_value("unit", status.unit_name)
         self.server_kv.set_value("pid", status.display_pid)
         self.server_kv.set_label(
@@ -693,8 +697,14 @@ class OverviewPage(BasePage):
         self.server_kv.set_value("started", status.display_started)
         if status.memory_current_bytes is not None:
             self.memory_tile.set_value(format_bytes(status.memory_current_bytes))
+        elif status.active_state == "activating":
+            self.memory_tile.set_value("Starting...", "")
+            self.uptime_tile.set_value("Starting...", "")
+            self.cpu_tile.set_value("Starting...", "")
         elif not status.is_active:
-            self.memory_tile.set_value("Inactive")
+            self.memory_tile.set_value("Inactive", "")
+            self.uptime_tile.set_value("Inactive", "")
+            self.cpu_tile.set_value("Inactive", "")
 
     def update_server_health(self, health: ServerProcessHealth) -> None:
         if health.uptime_seconds is not None:

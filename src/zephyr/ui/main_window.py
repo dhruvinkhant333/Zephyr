@@ -126,6 +126,7 @@ HEAVY_SCAN_PAGES: frozenset[str] = frozenset({"backups", "storage", "restore"})
 from zephyr.ui.pages import (
     BackupsPage,
     ConsolePage,
+    GuidePage,
     NetworkPage,
     OverviewPage,
     PerformancePage,
@@ -181,18 +182,21 @@ class MainWindow(QMainWindow):
         managed_unit = (
             active_profile.systemd_unit if active_profile.is_systemd_managed else ""
         )
+        active_backup_timer = (
+            active_profile.backup_timer if active_profile.is_systemd_managed else ""
+        )
+        active_backup_service = (
+            active_profile.backup_service if active_profile.is_systemd_managed else ""
+        )
         self.systemd = SystemdClient(
             self,
             server_unit=managed_unit,
-            backup_timer=active_profile.backup_timer,
-            backup_service=active_profile.backup_service,
+            backup_timer=active_backup_timer,
+            backup_service=active_backup_service,
         )
         self.managed_runner = ManagedServerRunner(self)
         self.managed_runner.set_profile(active_profile)
         self.logs = JournalLogClient(self, unit_name=managed_unit)
-        active_backup_service = (
-            active_profile.backup_service if active_profile.is_systemd_managed else ""
-        )
         self.backup_service = BackupService(
             backup_root=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
             backup_service=active_backup_service,
@@ -219,7 +223,7 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         self.performance_service = PerformanceHistoryService(
-            thresholds=self._build_perf_thresholds(self._settings),
+            thresholds=self._build_perf_thresholds(self._settings, active_profile),
             max_samples=self._settings.perf_history_max_samples,
             parent=self,
         )
@@ -295,12 +299,28 @@ class MainWindow(QMainWindow):
             self.refresh_server_config()
 
     @staticmethod
-    def _build_perf_thresholds(settings: AppSettings) -> PerformanceThresholds:
+    def _build_perf_thresholds(
+        settings: AppSettings,
+        profile: ServerProfile | None = None,
+    ) -> PerformanceThresholds:
+        mem_warn = float(settings.perf_mem_warn_mib)
+        mem_crit = float(settings.perf_mem_crit_mib)
+        if (
+            profile is not None
+            and profile.is_process_managed
+            and settings.perf_mem_warn_mib == 1800
+            and settings.perf_mem_crit_mib == 2200
+            and profile.max_ram_mib > 2048
+        ):
+            mem_warn = float(max(1800, int(round(profile.max_ram_mib * 0.85))))
+            mem_crit = float(max(2200, int(round(profile.max_ram_mib * 1.0))))
+            if mem_crit < mem_warn:
+                mem_crit = mem_warn
         return PerformanceThresholds(
             cpu_warn_percent=float(settings.perf_cpu_warn_percent),
             cpu_crit_percent=float(settings.perf_cpu_crit_percent),
-            mem_warn_mib=float(settings.perf_mem_warn_mib),
-            mem_crit_mib=float(settings.perf_mem_crit_mib),
+            mem_warn_mib=mem_warn,
+            mem_crit_mib=mem_crit,
             sustained_samples=settings.perf_sustained_samples,
         )
 
@@ -423,6 +443,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(
             config_path=str(self.settings_manager.config_path)
         )
+        self.guide_page = GuidePage()
 
         self._pages: dict[str, QWidget] = {
             "overview": self.overview_page,
@@ -435,6 +456,7 @@ class MainWindow(QMainWindow):
             "storage": self.storage_page,
             "network": self.network_page,
             "settings": self.settings_page,
+            "guide": self.guide_page,
         }
         for page in self._pages.values():
             self.stack.addWidget(page)
@@ -512,6 +534,8 @@ class MainWindow(QMainWindow):
                 else self._active_profile.systemd_unit
             ),
         )
+        self.performance_page.set_source_mode(self._active_profile.is_process_managed)
+        self.sidebar.set_console_mode(self._active_profile.is_process_managed)
 
         root.addWidget(self.sidebar)
         root.addWidget(self.stack, 1)
@@ -628,6 +652,17 @@ class MainWindow(QMainWindow):
         if self.profile_manager.add_profile(updated, set_active=True):
             self._active_profile = updated
             self.managed_runner.set_profile(updated)
+            if hasattr(self, "performance_service"):
+                self.performance_service.configure(
+                    self._build_perf_thresholds(self._settings, updated),
+                    self._settings.perf_history_max_samples,
+                )
+                self.update_performance(
+                    self.performance_service.current_snapshot(
+                        backup_service=self._last_backup_service,
+                        backup_inventory=self._last_backup_inventory,
+                    )
+                )
             self.settings_page.show_saved_feedback(
                 "Runtime settings saved. Changes apply on next server start.",
                 "success",
@@ -683,6 +718,8 @@ class MainWindow(QMainWindow):
             profile.is_process_managed,
             profile.name if profile.is_process_managed else profile.systemd_unit,
         )
+        self.performance_page.set_source_mode(profile.is_process_managed)
+        self.sidebar.set_console_mode(profile.is_process_managed)
         self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
         self.managed_runner.set_profile(profile)
         self.tunnel_service.set_profile_id(profile.profile_id)
@@ -693,22 +730,36 @@ class MainWindow(QMainWindow):
         if hasattr(self, "auto_wake_service"):
             self.auto_wake_service.stop_listening()
 
-        self.systemd.set_units(
-            server_unit=managed_unit,
-            backup_timer=profile.backup_timer,
-            backup_service=profile.backup_service,
+        active_backup_timer = (
+            profile.backup_timer if profile.is_systemd_managed else ""
         )
-        self.logs.set_unit_name(managed_unit)
-        self.network_service.set_minecraft_port(profile.port)
         active_backup_service = (
             profile.backup_service if profile.is_systemd_managed else ""
         )
+        self.systemd.set_units(
+            server_unit=managed_unit,
+            backup_timer=active_backup_timer,
+            backup_service=active_backup_service,
+        )
+        self.logs.set_unit_name(managed_unit)
+        self.network_service.set_minecraft_port(profile.port)
         self.backup_service.set_context(
             profile.backup_dir, backup_service=active_backup_service
         )
         self._sync_backup_mode_ui()
         self.storage_service.set_paths(self._server_dir, profile.backup_dir)
         self.player_service.set_server_context(self._server_dir, managed_unit)
+        if hasattr(self, "performance_service"):
+            self.performance_service.configure(
+                self._build_perf_thresholds(self._settings, profile),
+                self._settings.perf_history_max_samples,
+            )
+            self.update_performance(
+                self.performance_service.current_snapshot(
+                    backup_service=None,
+                    backup_inventory=None,
+                )
+            )
 
         # Clear cached state from previous profile so zero data leaks across servers.
         self._operation_busy = False
@@ -725,10 +776,14 @@ class MainWindow(QMainWindow):
         self._last_storage_available = None
         self._last_heavy_refresh_mono = 0.0
 
-        empty_status = ServerStatus(
-            unit_name=managed_unit or f"{profile.name} (standalone)",
-            active_state="unknown",
-            sub_state="read-only" if not profile.is_systemd_managed else "checking",
+        empty_status = (
+            self.managed_runner.current_status()
+            if profile.is_process_managed
+            else ServerStatus(
+                unit_name=managed_unit or f"{profile.name} (standalone)",
+                active_state="unknown",
+                sub_state="read-only" if not profile.is_systemd_managed else "checking",
+            )
         )
         self.overview_page.update_server(empty_status)
         self.overview_page.update_readiness(ServerReadiness.UNKNOWN)
@@ -1311,6 +1366,9 @@ class MainWindow(QMainWindow):
         self.activateWindow()
 
     def refresh(self) -> None:
+        if not self._operation_busy:
+            self.statusBar().showMessage("Refreshing system information...")
+
         profile = getattr(self, "_active_profile", None)
         if profile is not None and profile.is_process_managed:
             self.managed_runner.emit_status()
@@ -1326,9 +1384,6 @@ class MainWindow(QMainWindow):
                 >= HEAVY_REFRESH_INTERVAL_SEC
             ):
                 self._refresh_heavy_scans()
-
-        if not self._operation_busy:
-            self.statusBar().showMessage("Refreshing system information...")
 
     def _refresh_heavy_scans(self) -> None:
         self._last_heavy_refresh_mono = time.monotonic()
@@ -1452,10 +1507,20 @@ class MainWindow(QMainWindow):
     def _on_managed_history_loaded(self, lines: list[str]) -> None:
         if self._active_profile.is_process_managed:
             self.console_page.set_history(lines)
+            if hasattr(self, "performance_service"):
+                self.performance_service.ingest_journal_lines(lines, replace=True)
+                self.update_performance(
+                    self.performance_service.current_snapshot(
+                        backup_service=self._last_backup_service,
+                        backup_inventory=self._last_backup_inventory,
+                    )
+                )
 
     def _on_managed_lines_received(self, lines: list[str]) -> None:
         if self._active_profile.is_process_managed:
             self.console_page.append_lines(lines)
+            if hasattr(self, "performance_service"):
+                self.performance_service.ingest_journal_lines(lines, replace=False)
 
     def _on_managed_error(self, message: str) -> None:
         if self._active_profile.is_process_managed:
@@ -1487,17 +1552,19 @@ class MainWindow(QMainWindow):
 
     def _apply_server_status(self, status: ServerStatus) -> None:
         self._last_server_status = status
-        self.overview_page.update_server(status)
-        self.server_page.update_server(status)
-        self._refresh_readiness()
-        if hasattr(self, "tunnel_service"):
-            self._on_tunnel_status_changed(self.tunnel_service.status)
-        self._update_backup_now_button()
-
         self._server_active = status.is_active
-        self._update_control_buttons()
-        self._sync_keep_awake()
-        self._sync_auto_wake()
+        try:
+            self.overview_page.update_server(status)
+            self.server_page.update_server(status)
+            self._refresh_readiness()
+            if hasattr(self, "tunnel_service"):
+                self._on_tunnel_status_changed(self.tunnel_service.status)
+            self._update_backup_now_button()
+        finally:
+            self._update_control_buttons()
+            self._sync_keep_awake()
+            self._sync_auto_wake()
+
         if status.is_active and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
         else:
@@ -1517,10 +1584,17 @@ class MainWindow(QMainWindow):
             ):
                 self.network_service.refresh()
 
+        default_port = (
+            self._active_profile.port
+            if hasattr(self, "_active_profile") and 1 <= self._active_profile.port <= 65535
+            else 25565
+        )
         try:
-            port = int(self._server_config.server_port or 25565)
+            port = int(self._server_config.server_port or default_port)
         except ValueError:
-            port = 25565
+            port = default_port
+        if not (1 <= port <= 65535):
+            port = default_port
         if hasattr(self, "server_diagnostics"):
             self.server_diagnostics.refresh(
                 main_pid=status.numeric_pid,
@@ -1529,10 +1603,10 @@ class MainWindow(QMainWindow):
                 enable_status=self._server_config.enable_status,
             )
 
+        self.restore_page.update_preflight_context(server_status=status, port=port)
         if not self._operation_busy:
             self.statusBar().showMessage("System information updated.")
 
-        self.restore_page.update_preflight_context(server_status=status)
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_server_status(status)
 
@@ -1697,6 +1771,10 @@ class MainWindow(QMainWindow):
         self.network_page.update_server_config(config)
         if hasattr(self, "settings_page"):
             self.settings_page.update_server_config(config)
+        if hasattr(self, "restore_page") and config.exists and config.server_port.strip().isdigit():
+            cfg_port = int(config.server_port.strip())
+            if 1 <= cfg_port <= 65535:
+                self.restore_page.update_preflight_context(port=cfg_port)
         if self._network_status is not None:
             assessment = assess_remote_access(self._network_status, config)
             self._remote_access = assessment
@@ -1923,7 +2001,18 @@ class MainWindow(QMainWindow):
             hasattr(self, "safe_restore_service")
             and self.safe_restore_service.is_running
         )
-        enabled = (not self._operation_busy) and (not restore_running) and profile_ready
+        last_state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else ""
+        )
+        transitioning = last_state in {"activating", "deactivating", "reloading"}
+        enabled = (
+            (not self._operation_busy)
+            and (not transitioning)
+            and (not restore_running)
+            and profile_ready
+        )
         active = self._server_active is True
 
         can_start = enabled and not active
@@ -2065,7 +2154,7 @@ class MainWindow(QMainWindow):
                 self._refresh_players()
         if hasattr(self, "performance_service"):
             self.performance_service.configure(
-                self._build_perf_thresholds(settings),
+                self._build_perf_thresholds(settings, getattr(self, "_active_profile", None)),
                 settings.perf_history_max_samples,
             )
             self.update_performance(

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from zephyr.core.performance_history import normalize_cpu_percent
 from zephyr.core.process import format_bytes
 from zephyr.models.performance import (
     OverloadSeverity,
@@ -185,6 +186,23 @@ class PerformancePage(BasePage):
         if answer == QMessageBox.StandardButton.Yes:
             self.clear_history_requested.emit()
 
+    def set_source_mode(self, managed: bool) -> None:
+        """Switch performance labels between direct managed Java process and systemd cgroup modes."""
+        if managed:
+            self.header.subtitle_label.setText(
+                "Java process telemetry, bounded local history, and sustained overload detection."
+            )
+            self.cpu_tile.subtitle_label.setText("Host-normalized interval delta")
+            self.memory_tile.subtitle_label.setText("Java process RSS")
+            self.thresholds_kv.set_label("journal", "Console Tick Warnings")
+        else:
+            self.header.subtitle_label.setText(
+                "Systemd cgroup & Java process telemetry, bounded local history, and sustained overload detection."
+            )
+            self.cpu_tile.subtitle_label.setText("Instantaneous cgroup delta")
+            self.memory_tile.subtitle_label.setText("Systemd cgroup / RSS")
+            self.thresholds_kv.set_label("journal", "Journal Tick Warnings")
+
     def update_performance(self, snapshot: PerformanceSnapshot) -> None:
         tone = _severity_tone(snapshot.overall_severity)
         label = _severity_label(snapshot.overall_severity)
@@ -234,10 +252,20 @@ class PerformancePage(BasePage):
                     "Inactive", f"Cumulative: {cum_str}" if cum_str != "—" else "Server stopped"
                 )
             elif latest.instant_cpu_percent is not None:
-                self.cpu_tile.set_value(
-                    f"{latest.instant_cpu_percent:.1f}%",
-                    f"Cumulative: {cum_str}{ps_str}",
-                )
+                cores = max(1, snapshot.cpu_count)
+                host_cpu = normalize_cpu_percent(latest.instant_cpu_percent, cores)
+                if cores > 1 and host_cpu is not None:
+                    grace_note = " · Warming up" if snapshot.startup_grace_active else ""
+                    self.cpu_tile.set_value(
+                        f"{host_cpu:.1f}%",
+                        f"Host ({cores} cores · raw {latest.instant_cpu_percent:.1f}%){grace_note}",
+                    )
+                else:
+                    grace_note = " · Warming up" if snapshot.startup_grace_active else ""
+                    self.cpu_tile.set_value(
+                        f"{latest.instant_cpu_percent:.1f}%",
+                        f"Cumulative: {cum_str}{ps_str}{grace_note}",
+                    )
             else:
                 self.cpu_tile.set_value(
                     "Collecting...",
@@ -291,7 +319,11 @@ class PerformancePage(BasePage):
 
         # Update charts honestly (None gaps stay gaps)
         t = snapshot.thresholds
-        cpu_series = tuple(s.instant_cpu_percent for s in snapshot.samples)
+        cores = max(1, snapshot.cpu_count)
+        cpu_series = tuple(
+            normalize_cpu_percent(s.instant_cpu_percent, cores)
+            for s in snapshot.samples
+        )
         mem_series = tuple(s.effective_memory_mib for s in snapshot.samples)
 
         self.cpu_chart.set_series(
@@ -303,13 +335,14 @@ class PerformancePage(BasePage):
         cpu_nums = [v for v in cpu_series if v is not None]
         if cpu_nums:
             avg_cpu = sum(cpu_nums) / len(cpu_nums)
+            scale_note = f"host capacity across {cores} cores" if cores > 1 else "single-core interval"
             self.cpu_stats_label.setText(
                 f"Latest: {cpu_nums[-1]:.1f}% · Avg: {avg_cpu:.1f}% · Peak: {max(cpu_nums):.1f}% "
-                f"({len(cpu_nums)}/{len(cpu_series)} interval samples)"
+                f"({len(cpu_nums)}/{len(cpu_series)} samples · {scale_note})"
             )
         else:
             self.cpu_stats_label.setText(
-                "Instantaneous cgroup CPU % unavailable until 2+ active intervals are observed."
+                "Instantaneous interval CPU % unavailable until 2+ active intervals are observed."
             )
 
         self.mem_chart.set_series(

@@ -4,11 +4,14 @@ import json
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from zephyr.core.performance_history import (
+    DEFAULT_STARTUP_GRACE_SECONDS,
     MAX_HISTORY_FILE_BYTES,
     PerformanceHistoryService,
     compute_instant_cpu_percent,
+    normalize_cpu_percent,
     parse_performance_journal_lines,
 )
+from zephyr.core.profiles import ProfileManager
 from zephyr.core.settings import SettingsManager
 from zephyr.models.backup_status import BackupServiceStatus
 from zephyr.models.performance import (
@@ -16,6 +19,7 @@ from zephyr.models.performance import (
     PerformanceSample,
     PerformanceThresholds,
 )
+from zephyr.models.profile import ServerProfile
 from zephyr.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
@@ -122,6 +126,7 @@ def test_sustained_overload_ignores_single_spike_deduplicates_and_recovers(tmp_p
         ),
         clock=clock.monotonic,
         now_fn=clock.now,
+        cpu_count=1,
     )
     alerts = []
     svc.incident_alert.connect(alerts.append)
@@ -201,6 +206,7 @@ def test_bounded_history_persistence_and_corrupt_or_permission_errors(tmp_path):
         max_samples=15,
         clock=clock.monotonic,
         now_fn=clock.now,
+        cpu_count=1,
     )
 
     for idx in range(35):
@@ -260,6 +266,7 @@ def test_restart_backup_correlation_and_missing_metrics(tmp_path):
         history_path=tmp_path / "perf.json",
         clock=clock.monotonic,
         now_fn=clock.now,
+        cpu_count=1,
     )
 
     # Active PID 100
@@ -362,6 +369,7 @@ def test_performance_ui_charts_and_window_integration(tmp_path, monkeypatch):
         clock=clock.monotonic,
         now_fn=clock.now,
         parent=window,
+        cpu_count=1,
     )
     window.performance_service.snapshot_received.connect(window.update_performance)
 
@@ -414,6 +422,7 @@ def test_debounced_save_avoids_rewrite_every_5s_and_flushes_on_cleanup_and_clear
         flush_interval_seconds=60.0,
         clock=clock.monotonic,
         now_fn=clock.now,
+        cpu_count=1,
     )
 
     save_calls = []
@@ -474,6 +483,7 @@ def test_debounced_save_avoids_rewrite_every_5s_and_flushes_on_cleanup_and_clear
         flush_interval_seconds=60.0,
         clock=clock.monotonic,
         now_fn=clock.now,
+        cpu_count=1,
     )
     reloaded.load()
     reload_saves = []
@@ -483,3 +493,128 @@ def test_debounced_save_avoids_rewrite_every_5s_and_flushes_on_cleanup_and_clear
     reloaded.record_observation(_active_status(), _health(), persist=True)
     assert reload_saves == []
     assert reloaded.is_dirty is True
+
+
+def test_multicore_normalization_and_startup_grace_prevent_false_critical(tmp_path):
+    assert normalize_cpu_percent(None, 16) is None
+    assert normalize_cpu_percent(150.0, 16) == 9.4
+    assert normalize_cpu_percent(1030.1, 16) == 64.4
+    assert normalize_cpu_percent(85.0, 1) == 85.0
+
+    clock = FakeClock()
+    svc = PerformanceHistoryService(
+        history_path=tmp_path / "perf-mc.json",
+        thresholds=PerformanceThresholds(
+            cpu_warn_percent=85.0,
+            cpu_crit_percent=95.0,
+            sustained_samples=2,
+            recovery_samples=2,
+        ),
+        clock=clock.monotonic,
+        now_fn=clock.now,
+        cpu_count=16,
+        startup_grace_seconds=DEFAULT_STARTUP_GRACE_SECONDS,
+    )
+    alerts = []
+    svc.incident_alert.connect(alerts.append)
+
+    cpu_ns = 0
+    # 1. Baseline at uptime 5s
+    svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=5))
+
+    # 2. Startup spike: 1030% raw (and even 1550% raw -> 96.9% host) while uptime < 30s
+    for uptime_s, delta_ns in (
+        (10, 51_500_000_000),  # 1030.0% raw / 64.4% host
+        (15, 77_500_000_000),  # 1550.0% raw / 96.9% host
+        (20, 77_500_000_000),  # 1550.0% raw / 96.9% host
+    ):
+        clock.advance(5.0)
+        cpu_ns += delta_ns
+        snap = svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=uptime_s))
+        assert snap.startup_grace_active is True
+        assert snap.active_incidents == ()
+        assert alerts == []
+        # Raw sample is still recorded honestly for chart/history
+        assert snap.latest_sample is not None and snap.latest_sample.instant_cpu_percent is not None
+        assert "warm-up" in snap.overall_summary.lower()
+
+    # 3. After warm-up, moderate multi-core usage (~150% raw on 16 cores = 9.4% host) -> NO alert
+    for uptime_s in (35, 40, 45):
+        clock.advance(5.0)
+        cpu_ns += 7_500_000_000  # 150% raw
+        snap = svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=uptime_s))
+        assert snap.startup_grace_active is False
+        assert snap.active_incidents == ()
+        assert snap.overall_severity == OverloadSeverity.NORMAL
+        assert alerts == []
+
+    # 4. After warm-up, genuinely sustained host-wide overload (1400% raw = 87.5% host) -> ELEVATED
+    for uptime_s in (50, 55):
+        clock.advance(5.0)
+        cpu_ns += 70_000_000_000  # 1400% raw -> 87.5% host
+        snap = svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=uptime_s))
+    assert snap.overall_severity == OverloadSeverity.ELEVATED
+    assert len(alerts) == 1
+    assert "of 16 cores" in alerts[0].summary
+    assert "1400.0%" in alerts[0].summary
+
+    # Escalate to CRITICAL (1560% raw = 97.5% host)
+    clock.advance(5.0)
+    cpu_ns += 78_000_000_000
+    snap = svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=60))
+    assert snap.overall_severity == OverloadSeverity.CRITICAL
+    assert len(alerts) == 2
+    assert alerts[1].severity == OverloadSeverity.CRITICAL
+
+    # Recover cleanly after 2 low samples
+    for uptime_s in (65, 70):
+        clock.advance(5.0)
+        cpu_ns += 5_000_000_000  # 100% raw -> 6.2% host
+        snap = svc.record_observation(_active_status(cpu_nsec=cpu_ns), _health(uptime=uptime_s))
+    assert snap.overall_severity == OverloadSeverity.RECOVERED
+    assert snap.active_incidents == ()
+    assert len(alerts) == 3
+
+
+def test_managed_process_labels_on_performance_page_and_sidebar_tooltip(tmp_path):
+    _app = QApplication.instance() or QApplication([])
+    srv = tmp_path / "managed-srv"
+    srv.mkdir()
+    managed = ServerProfile(
+        profile_id="m-labels",
+        name="Managed Labels",
+        server_dir=str(srv),
+        runner_mode="managed_process",
+    )
+    systemd_prof = ServerProfile(
+        profile_id="s-labels",
+        name="Systemd Labels",
+        server_dir=str(srv),
+        runner_mode="systemd_user",
+        systemd_unit="minecraft-server.service",
+    )
+    pm = ProfileManager(profiles_path=tmp_path / "profiles.json")
+    pm.add_profile(managed, set_active=True, persist=False)
+    pm.add_profile(systemd_prof, set_active=False, persist=False)
+    pm.save()
+
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        profile_manager=pm,
+        auto_start=False,
+    )
+    try:
+        # managed_process mode
+        assert "systemd" not in window.performance_page.header.subtitle_label.text().lower()
+        assert window.performance_page.thresholds_kv._key_labels["journal"].text() == "Console Tick Warnings"
+        console_btn = window.sidebar.button_for("console")
+        assert console_btn is not None
+        assert console_btn.toolTip() == "Managed process output viewer (Alt+4)"
+
+        # Switch to systemd_user mode
+        window._apply_active_profile(systemd_prof)
+        assert "systemd" in window.performance_page.header.subtitle_label.text().lower()
+        assert window.performance_page.thresholds_kv._key_labels["journal"].text() == "Journal Tick Warnings"
+        assert console_btn.toolTip() == "Read-only systemd journal viewer (Alt+4)"
+    finally:
+        window.close()
