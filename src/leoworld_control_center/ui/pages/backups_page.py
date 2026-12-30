@@ -63,6 +63,7 @@ class BackupsPage(BasePage):
     refresh_requested = Signal()
     verify_requested = Signal()
     backup_now_requested = Signal()
+    restore_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(
@@ -73,6 +74,10 @@ class BackupsPage(BasePage):
 
         self._entries: tuple[BackupEntry, ...] = ()
         self._verifications: dict[str, BackupVerificationResult] = {}
+        self._restore_allowed = False
+        self._restore_block_reason = (
+            "Stop the server and free the port before restoring a snapshot."
+        )
 
         self.backup_now_button = QPushButton("Back Up Now")
         self.backup_now_button.setProperty("variant", "primary")
@@ -83,6 +88,15 @@ class BackupsPage(BasePage):
         )
         self.backup_now_button.clicked.connect(self.backup_now_requested.emit)
         self.header.add_action(self.backup_now_button)
+
+        self.restore_button = QPushButton("Restore Selected...")
+        self.restore_button.setEnabled(False)
+        self.restore_button.setAccessibleName("Restore selected snapshot")
+        self.restore_button.setAccessibleDescription(
+            "Safely restore the selected backup snapshot after saving your current world aside."
+        )
+        self.restore_button.clicked.connect(self._on_restore_clicked)
+        self.header.add_action(self.restore_button)
 
         self.verify_button = QPushButton("Verify Snapshots")
         self.verify_button.setAccessibleName("Verify backup snapshots")
@@ -364,12 +378,41 @@ class BackupsPage(BasePage):
         else:
             self._show_verification(None)
 
+    def selected_entry(self) -> BackupEntry | None:
+        row = self.table.currentRow()
+        if 0 <= row < len(self._entries):
+            return self._entries[row]
+        return None
+
+    def _on_restore_clicked(self) -> None:
+        entry = self.selected_entry()
+        if entry is not None:
+            self.restore_requested.emit(entry.path)
+
+    def _update_restore_button(self) -> None:
+        entry = self.selected_entry()
+        enabled = self._restore_allowed and entry is not None
+        self.restore_button.setEnabled(enabled)
+        if not self._restore_allowed:
+            tip = (
+                self._restore_block_reason
+                or "Stop the server and free the port before restoring a snapshot."
+            )
+        elif entry is None:
+            tip = "Select a backup snapshot to restore."
+        else:
+            tip = (
+                "Save the current world as a safety copy and restore the selected snapshot."
+            )
+        self.restore_button.setToolTip(tip)
+
     def _on_selection_changed(self) -> None:
         row = self.table.currentRow()
         if 0 <= row < len(self._entries):
             self._show_verification(self._entries[row])
         else:
             self._show_verification(None)
+        self._update_restore_button()
 
     def _show_verification(self, entry: BackupEntry | None) -> None:
         if entry is None:
@@ -377,6 +420,7 @@ class BackupsPage(BasePage):
             self.verify_kv.set_value("snapshot", "No snapshot selected")
             for k in ("layout", "level", "region", "props", "lists", "auth"):
                 self.verify_kv.set_value(k, "—")
+            self._update_restore_button()
             return
 
         ver = self._verifications.get(entry.path)
@@ -390,6 +434,7 @@ class BackupsPage(BasePage):
             )
             for k in ("region", "props", "lists", "auth"):
                 self.verify_kv.set_value(k, "Pending")
+            self._update_restore_button()
             return
 
         v_label, v_tone = verification_label_and_tone(ver.state)
@@ -404,9 +449,15 @@ class BackupsPage(BasePage):
             f"whitelist: {ver.whitelist_status} · ops: {ver.ops_status}",
         )
         self.verify_kv.set_value("auth", ver.auth_metadata_status)
+        self._update_restore_button()
 
     def set_backup_now_enabled(self, enabled: bool, reason: str = "") -> None:
         self.backup_now_button.setEnabled(bool(enabled))
         self.backup_now_button.setToolTip(
             reason or ("Create a non-destructive backup snapshot now." if enabled else "Stop the server and free the port before backing up.")
         )
+
+    def set_restore_allowed(self, allowed: bool, reason: str = "") -> None:
+        self._restore_allowed = bool(allowed)
+        self._restore_block_reason = reason
+        self._update_restore_button()

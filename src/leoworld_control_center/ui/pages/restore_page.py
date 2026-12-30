@@ -39,6 +39,7 @@ class RestorePage(BasePage):
     """Read-only backup metadata, restore preflight checklist, and manual recovery steps."""
 
     refresh_requested = Signal()
+    restore_requested = Signal(str)
 
     def __init__(self, target_dir: Path | None = None, parent=None):
         super().__init__(
@@ -54,6 +55,17 @@ class RestorePage(BasePage):
         self._network_status: NetworkStatus | None = None
         self._available_bytes: int | None = None
         self._dest_available_bytes: int | None = None
+        self._restore_in_progress = False
+
+        self.run_safe_restore_button = QPushButton("Run Safe Restore...")
+        self.run_safe_restore_button.setProperty("variant", "primary")
+        self.run_safe_restore_button.setEnabled(False)
+        self.run_safe_restore_button.setAccessibleName("Run safe restore")
+        self.run_safe_restore_button.setAccessibleDescription(
+            "Launch the non-destructive safe restore dialog for the selected verified snapshot when preflight checks pass and the server is stopped."
+        )
+        self.run_safe_restore_button.clicked.connect(self._on_safe_restore_clicked)
+        self.header.add_action(self.run_safe_restore_button)
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh restore snapshots")
@@ -64,9 +76,11 @@ class RestorePage(BasePage):
         self.header.add_action(self.refresh_button)
 
         self.warning_banner = InfoBanner(
-            f"Automated restore execution is disabled in Zephyr v{__version__}. "
-            "This page is strictly read-only: existing world and server files are never overwritten or deleted.",
-            "warning",
+            f"Non-destructive safe restore is available in Zephyr v{__version__}: "
+            "existing world data is preserved as a `.pre-restore-<timestamp>` safety copy first and "
+            "automatically rolled back if copying fails. All read-only preflight checks and manual CLI "
+            "recovery steps remain available below.",
+            "info",
         )
         self.page_layout.addWidget(self.warning_banner)
 
@@ -99,7 +113,7 @@ class RestorePage(BasePage):
         self.detail_kv.add_row(
             "action",
             "Restore Action",
-            f"Disabled in v{__version__} — world data and server files remain untouched.",
+            f"Non-destructive safe restore (v{__version__}) — saves a .pre-restore-<timestamp> copy first, or use manual CLI steps below.",
         )
         self.detail_card.body_layout.addWidget(self.detail_kv)
         self.page_layout.addWidget(self.detail_card)
@@ -276,6 +290,15 @@ class RestorePage(BasePage):
             )
         self._refresh_preflight()
 
+    def set_restore_in_progress(self, in_progress: bool) -> None:
+        self._restore_in_progress = bool(in_progress)
+        self._refresh_preflight()
+
+    def _on_safe_restore_clicked(self) -> None:
+        entry = self._selected_entry()
+        if entry is not None:
+            self.restore_requested.emit(entry.path)
+
     def _refresh_preflight(self) -> None:
         entry = self._selected_entry()
         ver = self._verifications.get(entry.path) if entry else None
@@ -315,3 +338,27 @@ class RestorePage(BasePage):
             self.preflight_table.setItem(row, 2, QTableWidgetItem(chk.detail))
 
         self.instructions_edit.setPlainText(report.manual_instructions)
+
+        check_map = {chk.key: chk.status for chk in report.checks}
+        can_safe_restore = (
+            entry is not None
+            and not self._restore_in_progress
+            and check_map.get("snapshot_integrity") == "pass"
+            and check_map.get("server_stopped") == "pass"
+            and check_map.get("port_25565_free") == "pass"
+            and not any(chk.status == "blocked" for chk in report.checks)
+        )
+        self.run_safe_restore_button.setEnabled(can_safe_restore)
+        if self._restore_in_progress:
+            tip = "A safe restore is currently in progress."
+        elif entry is None:
+            tip = "Select a verified backup snapshot to restore."
+        elif can_safe_restore:
+            tip = (
+                "Open the safe restore confirmation dialog (preserves current world as a safety copy first)."
+            )
+        else:
+            tip = (
+                "Requires a verified snapshot, stopped server, free Minecraft port, and no blocked preflight checks."
+            )
+        self.run_safe_restore_button.setToolTip(tip)

@@ -35,6 +35,7 @@ from leoworld_control_center.models.provisioning import (
     ServerEngine,
 )
 from leoworld_control_center.models.runtime import JavaRuntimeInfo, JvmPreset
+from leoworld_control_center.models.restore import SafeRestorePlan, SafeRestoreResult
 from leoworld_control_center.models.tunnel import (
     StandaloneBackupResult,
     TunnelState,
@@ -75,6 +76,8 @@ __all__ = [
     "NetworkStatus",
     "OperationOutcome",
     "OperationResult",
+    "SafeRestorePlan",
+    "SafeRestoreResult",
     "SafeServerTuning",
     "AddonCategory",
     "CreateServerRequest",
