@@ -51,6 +51,7 @@ from leoworld_control_center.models.server_status import (
     format_duration_seconds,
 )
 from leoworld_control_center.models.session import (
+    AutoWakeStatus,
     CrossplayStatus,
     EmptyServerCountdown,
     KeepAwakeState,
@@ -225,6 +226,11 @@ class OverviewPage(BasePage):
         self.auto_stop_badge.setAccessibleDescription(
             "Shows remaining countdown before stopping an SLP-verified empty server."
         )
+        self.auto_wake_badge = StatusBadge("Auto-Wake: Off", "neutral")
+        self.auto_wake_badge.setAccessibleName("Auto-Wake listener status")
+        self.auto_wake_badge.setAccessibleDescription(
+            "Shows whether the lightweight localhost auto-wake proxy is ready while the server is stopped."
+        )
         self.backup_on_stop_check = QCheckBox("Backup on Stop")
         self.backup_on_stop_check.setAccessibleName("Backup on stop toggle")
         self.backup_on_stop_check.setAccessibleDescription(
@@ -234,6 +240,7 @@ class OverviewPage(BasePage):
 
         auto_row.addWidget(self.keep_awake_badge)
         auto_row.addWidget(self.auto_stop_badge)
+        auto_row.addWidget(self.auto_wake_badge)
         auto_row.addWidget(self.backup_on_stop_check)
         auto_row.addStretch()
         self.server_card.body_layout.addLayout(auto_row)
@@ -570,6 +577,16 @@ class OverviewPage(BasePage):
                 f"Auto-Stop: {countdown.threshold_minutes}m ({countdown.reason or 'Waiting'})",
                 "neutral",
             )
+
+    def set_auto_wake_status(self, status: AutoWakeStatus) -> None:
+        if status.listening:
+            self.auto_wake_badge.set_state("Auto-Wake: Ready", "success")
+        elif status.enabled:
+            self.auto_wake_badge.set_state("Auto-Wake: Standby", "neutral")
+        else:
+            self.auto_wake_badge.set_state("Auto-Wake: Off", "neutral")
+        if status.detail:
+            self.auto_wake_badge.setToolTip(status.detail)
 
     def set_backup_on_stop_checked(self, enabled: bool) -> None:
         self.backup_on_stop_check.blockSignals(True)

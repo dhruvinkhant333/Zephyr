@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from leoworld_control_center.core.auto_wake import AutoWakeProxyService
 from leoworld_control_center.core.backup import BackupService, DEFAULT_BACKUP_ROOT
 from leoworld_control_center.core.backup_verify import (
     BackupVerificationService,
@@ -101,7 +102,7 @@ from leoworld_control_center.models.server_status import (
     ServerReadiness,
     ServerStatus,
 )
-from leoworld_control_center.models.session import KeepAwakeStatus
+from leoworld_control_center.models.session import AutoWakeStatus, KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
 from leoworld_control_center.models.tunnel import StandaloneBackupResult, TunnelStatus
 from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
@@ -244,6 +245,12 @@ class MainWindow(QMainWindow):
             retention_count=self._settings.standalone_backup_retention,
         )
         self.safe_restore_service = SafeRestoreService(parent=self)
+        self.auto_wake_service = AutoWakeProxyService(
+            parent=self,
+            server_dir=self._server_dir,
+            whitelist_only=self._settings.auto_wake_whitelist_only,
+            cooldown_seconds=self._settings.auto_wake_cooldown_seconds,
+        )
 
         self._auto_start = auto_start
         self._operation_busy = False
@@ -372,6 +379,10 @@ class MainWindow(QMainWindow):
         self.safe_restore_service.restore_finished.connect(
             self._on_safe_restore_finished
         )
+        self.auto_wake_service.status_changed.connect(
+            self._on_auto_wake_status_changed
+        )
+        self.auto_wake_service.wake_requested.connect(self._on_auto_wake_requested)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -675,6 +686,8 @@ class MainWindow(QMainWindow):
         self.keep_awake_guard.sync_state(enabled=False, session_active=False)
         self.empty_tracker.reset()
         self.backup_on_stop.cancel()
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
 
         self.systemd.set_units(
             server_unit=managed_unit,
@@ -781,6 +794,79 @@ class MainWindow(QMainWindow):
     def _on_keep_awake_status(self, status: KeepAwakeStatus) -> None:
         if hasattr(self, "overview_page"):
             self.overview_page.update_keep_awake(status)
+
+    def _on_auto_wake_status_changed(self, status: AutoWakeStatus) -> None:
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_auto_wake_status(status)
+
+    def _sync_auto_wake(self) -> None:
+        if not hasattr(self, "auto_wake_service"):
+            return
+        max_players = (
+            int(self._server_config.max_players)
+            if self._server_config.max_players.isdigit()
+            else 8
+        )
+        self.auto_wake_service.configure(
+            enabled=self._settings.auto_wake_enabled,
+            server_dir=self._server_dir,
+            whitelist_only=self._settings.auto_wake_whitelist_only,
+            cooldown_seconds=self._settings.auto_wake_cooldown_seconds,
+            max_players=max_players,
+        )
+        state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else ""
+        )
+        restore_running = (
+            hasattr(self, "safe_restore_service")
+            and self.safe_restore_service.is_running
+        )
+        port = self._active_profile.port
+        port_busy_externally = (
+            not self.auto_wake_service.is_listening
+            and self._network_status is not None
+            and self._network_status.server_listening is True
+        )
+        should_listen = (
+            self._settings.auto_wake_enabled
+            and state == "inactive"
+            and not self._operation_busy
+            and not restore_running
+            and not port_busy_externally
+            and 1 <= port <= 65535
+        )
+        if should_listen:
+            self.auto_wake_service.start_listening(port)
+        else:
+            self.auto_wake_service.stop_listening()
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_auto_wake_status(self.auto_wake_service.status)
+
+    def _on_auto_wake_requested(self, username: str) -> None:
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            self.statusBar().showMessage(
+                f"Auto-Wake request from {username} ignored while restore is running."
+            )
+            return
+        if self._server_active is True or self._operation_busy:
+            return
+        msg = f"Auto-Wake triggered by {username} — starting server..."
+        self.statusBar().showMessage(msg)
+        self.overview_page.set_operation_feedback(msg, "info")
+        if hasattr(self, "notification_service"):
+            self.notification_service.mark_intentional_server_action("start")
+        if hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        runner = (
+            self.managed_runner
+            if self._active_profile.is_process_managed
+            else self.systemd
+        )
+        runner.control_server("start")
 
     def _on_backup_triggered(self, success: bool, message: str) -> None:
         if success:
@@ -1014,6 +1100,9 @@ class MainWindow(QMainWindow):
         if marker in safety_name:
             stamp = safety_name.rsplit(marker, 1)[-1]
 
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+
         started = self.safe_restore_service.start_restore(
             snapshot_path=plan.snapshot_path,
             target_dir=plan.target_dir,
@@ -1038,6 +1127,7 @@ class MainWindow(QMainWindow):
     def _on_safe_restore_finished(self, result: SafeRestoreResult) -> None:
         self._update_control_buttons()
         self._update_backup_now_button()
+        self._sync_auto_wake()
         self.refresh_server_config()
         if self._auto_start:
             self._refresh_players()
@@ -1381,6 +1471,7 @@ class MainWindow(QMainWindow):
         self._server_active = status.is_active
         self._update_control_buttons()
         self._sync_keep_awake()
+        self._sync_auto_wake()
         if status.is_active and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
         else:
@@ -1568,6 +1659,7 @@ class MainWindow(QMainWindow):
             self._on_tunnel_status_changed(self.tunnel_service.status)
         self._update_backup_now_button()
         self._maybe_trigger_backup_on_stop()
+        self._sync_auto_wake()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
 
@@ -1786,6 +1878,9 @@ class MainWindow(QMainWindow):
         elif action in {"start", "restart"} and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
 
+        if action in {"start", "restart"} and hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+
         runner = self.managed_runner if is_managed else self.systemd
         if not runner.control_server(action):
             if hasattr(self, "notification_service"):
@@ -1814,6 +1909,8 @@ class MainWindow(QMainWindow):
     def update_operation_state(self, state: str, message: str) -> None:
         if state in {"requesting", "verifying"}:
             self._operation_busy = True
+            if hasattr(self, "auto_wake_service"):
+                self.auto_wake_service.stop_listening()
             self._update_control_buttons()
             self._update_restore_controls()
             self.overview_page.set_operation_feedback(message, "info")
@@ -1825,6 +1922,7 @@ class MainWindow(QMainWindow):
                 self.notification_service.set_intentional_operation_pending(False)
             self._update_control_buttons()
             self._update_restore_controls()
+            self._sync_auto_wake()
             self.statusBar().showMessage(message)
         elif state == "rejected":
             self.statusBar().showMessage(message)
@@ -1925,6 +2023,7 @@ class MainWindow(QMainWindow):
                 settings.standalone_backup_retention
             )
         self._sync_keep_awake()
+        self._sync_auto_wake()
         self._evaluate_empty_server()
         if hasattr(self, "refresh_timer"):
             self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
@@ -2067,6 +2166,8 @@ class MainWindow(QMainWindow):
             self.standalone_backup_service.cleanup()
         if hasattr(self, "safe_restore_service"):
             self.safe_restore_service.cleanup()
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()

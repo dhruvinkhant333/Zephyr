@@ -34,9 +34,12 @@ from leoworld_control_center.models.config_edits import (
 from leoworld_control_center.models.profile import ServerProfile, validate_server_jar
 from leoworld_control_center.models.runtime import JvmPreset
 from leoworld_control_center.models.settings import (
+    DEFAULT_AUTO_WAKE_COOLDOWN_SECONDS,
     DEFAULT_STANDALONE_BACKUP_RETENTION,
     HARDWARE_PROFILE_LABELS,
+    MAX_AUTO_WAKE_COOLDOWN_SECONDS,
     MAX_STANDALONE_BACKUP_RETENTION,
+    MIN_AUTO_WAKE_COOLDOWN_SECONDS,
     MIN_STANDALONE_BACKUP_RETENTION,
     VALID_AUTO_STOP_EMPTY_MINUTES,
     VALID_CPU_CRIT_THRESHOLDS,
@@ -127,7 +130,8 @@ class SettingsPage(BasePage):
         self.page_layout.addWidget(host_card)
 
         self.session_auto_card = Card("SESSION AUTOMATION")
-        auto_form = QFormLayout()
+        self.auto_form = QFormLayout()
+        auto_form = self.auto_form
         auto_form.setContentsMargins(0, 0, 0, 0)
         auto_form.setSpacing(10)
         auto_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
@@ -174,9 +178,42 @@ class SettingsPage(BasePage):
         )
         self.standalone_retention_spin.valueChanged.connect(self._emit_settings)
 
+        self.auto_wake_check = QCheckBox(
+            "Auto-Wake on Join — keep a tiny listener active while stopped so whitelisted friends can wake the server automatically"
+        )
+        self.auto_wake_check.setAccessibleName("Auto-Wake on Join")
+        self.auto_wake_check.setAccessibleDescription(
+            "Run a lightweight 127.0.0.1 listener while the server is stopped so allowed friends can wake it by joining."
+        )
+        self.auto_wake_check.toggled.connect(self._emit_settings)
+
+        self.auto_wake_whitelist_check = QCheckBox("Whitelist-Only Wake (Recommended)")
+        self.auto_wake_whitelist_check.setChecked(True)
+        self.auto_wake_whitelist_check.setAccessibleName("Whitelist-only auto-wake")
+        self.auto_wake_whitelist_check.setAccessibleDescription(
+            "Only allow players listed in whitelist.json to trigger auto-wake."
+        )
+        self.auto_wake_whitelist_check.toggled.connect(self._emit_settings)
+
+        self.auto_wake_cooldown_spin = QSpinBox()
+        self.auto_wake_cooldown_spin.setRange(
+            MIN_AUTO_WAKE_COOLDOWN_SECONDS,
+            MAX_AUTO_WAKE_COOLDOWN_SECONDS,
+        )
+        self.auto_wake_cooldown_spin.setValue(DEFAULT_AUTO_WAKE_COOLDOWN_SECONDS)
+        self.auto_wake_cooldown_spin.setSuffix(" s")
+        self.auto_wake_cooldown_spin.setAccessibleName("Auto-wake cooldown seconds")
+        self.auto_wake_cooldown_spin.setAccessibleDescription(
+            "Minimum cooldown in seconds between automatic wake triggers (10-300)."
+        )
+        self.auto_wake_cooldown_spin.valueChanged.connect(self._emit_settings)
+
         auto_form.addRow("Sleep Protection", self.keep_awake_check)
         auto_form.addRow("Auto-Stop on Empty", self.auto_stop_empty_combo)
         auto_form.addRow("Backup on Stop", self.backup_on_stop_check)
+        auto_form.addRow("Auto-Wake on Join", self.auto_wake_check)
+        auto_form.addRow("Wake Access", self.auto_wake_whitelist_check)
+        auto_form.addRow("Wake Cooldown", self.auto_wake_cooldown_spin)
         auto_form.addRow("Standalone Backup Retention", self.standalone_retention_spin)
         self.session_auto_card.body_layout.addLayout(auto_form)
         self.page_layout.addWidget(self.session_auto_card)
@@ -677,6 +714,8 @@ class SettingsPage(BasePage):
         self._update_jvm_preview()
         for field in (self.log_limit_combo, self.auto_follow_check, self.wrap_lines_check):
             self.pref_form.setRowVisible(field, adv)
+        self.auto_form.setRowVisible(self.auto_wake_whitelist_check, adv)
+        self.auto_form.setRowVisible(self.auto_wake_cooldown_spin, adv)
         self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
 
         owner_label = self.pref_form.labelForField(self.owner_username_edit)
@@ -921,6 +960,9 @@ class SettingsPage(BasePage):
 
             self.keep_awake_check.setChecked(settings.keep_awake_during_session)
             self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
+            self.auto_wake_check.setChecked(settings.auto_wake_enabled)
+            self.auto_wake_whitelist_check.setChecked(settings.auto_wake_whitelist_only)
+            self.auto_wake_cooldown_spin.setValue(settings.auto_wake_cooldown_seconds)
             self.standalone_retention_spin.setValue(settings.standalone_backup_retention)
             self.notifications_enabled_check.setChecked(settings.notifications_enabled)
             self.tray_icon_enabled_check.setChecked(settings.tray_icon_enabled)
@@ -1002,6 +1044,9 @@ class SettingsPage(BasePage):
                 self.auto_stop_empty_combo.currentData() or 0
             ),
             "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
+            "auto_wake_enabled": self.auto_wake_check.isChecked(),
+            "auto_wake_whitelist_only": self.auto_wake_whitelist_check.isChecked(),
+            "auto_wake_cooldown_seconds": self.auto_wake_cooldown_spin.value(),
             "standalone_backup_retention": self.standalone_retention_spin.value(),
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),

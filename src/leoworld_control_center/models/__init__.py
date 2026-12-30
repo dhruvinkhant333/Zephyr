@@ -50,6 +50,7 @@ from leoworld_control_center.models.server_status import (
     ServerStatus,
 )
 from leoworld_control_center.models.session import (
+    AutoWakeStatus,
     CrossplayStatus,
     EmptyServerCountdown,
     KeepAwakeState,
@@ -59,6 +60,7 @@ from leoworld_control_center.models.settings import AppSettings
 
 __all__ = [
     "AppSettings",
+    "AutoWakeStatus",
     "BackupEntry",
     "BackupHealthSummary",
     "BackupInventory",

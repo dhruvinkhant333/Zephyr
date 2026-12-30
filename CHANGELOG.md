@@ -2,7 +2,15 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.4.0` reflects the current `feat/v0.4-universal-zephyr` milestone (`245` headless pytest tests passing offline), prepared for owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.5.0` is prepared on branch `feat/v0.5-safe-restore` for owner review, commit, tag, and GitHub release.
+
+## [0.5.0] - 2026-12-30 (Prepared — `feat/v0.5-safe-restore`)
+
+### Added
+- **Batch 5A — Non-Destructive Safe 1-Click World Restore:** Added `SafeRestorePlan`/`SafeRestoreResult` (`models/restore.py`), `validate_safe_restore_plan()` + `SafeRestoreService` (`core/safe_restore.py`, single-worker `QThreadPool`), and `SafeRestoreConfirmDialog` (`ui/components/restore_confirm_dialog.py`). Re-validates stopped server, free port, non-symlink containment, `verify_backup_snapshot()` (including MC 26.x layout), and destination disk headroom; atomically moves the live directory aside to `.pre-restore-<YYYYMMDD-HHMMSS>`; copies via allowlisted `cp -a --reflink=auto -T --`; and automatically rolls back on copy failure. Wired into both `BackupsPage` (Simple Mode **Restore Selected...**) and `RestorePage` (Advanced Mode **Run Safe Restore...**, keeping manual CLI recovery steps intact).
+- **Batch 5B — Read-Only Crash Explainer & Allowlisted Live Quick Actions:** Added `CrashAnalysis` (`models/crash.py`), bounded symlink-safe `analyze_server_crash()` (`core/crash_explainer.py`, `256 KiB` cap per file, `redact_sensitive_text()` on every excerpt), and `CrashExplainerDialog` (`ui/components/crash_dialog.py`). Added parameterless hardcoded stdin actions `send_save_all()` and `send_list_players()` alongside `send_whitelist_reload()` in `ManagedServerRunner`, wired into `OverviewPage` (**Diagnose Issue**, **Save World**) and `ConsolePage` (allowlisted Quick Actions bar while preserving read-only `journalctl` mode for `systemd_user` profiles).
+- **Batch 5C — Lightweight Idle Auto-Wake Proxy (`lazymc` Pattern):** Added backward-compatible `auto_wake_enabled` (default `False`), `auto_wake_whitelist_only` (default `True`), and `auto_wake_cooldown_seconds` (clamped `10..300`, default `30`) to `AppSettings` and `SettingsPage`, `AutoWakeStatus` (`models/session.py`), pure Minecraft Java packet helpers, symlink-safe `is_player_allowed_to_wake()`, and localhost-only `QTcpServer` `AutoWakeProxyService` (`core/auto_wake.py`, `127.0.0.1`, buffer/connection/idle limits). Displays sleeping MOTD, checks whitelist, immediately releases the port before emitting `wake_requested`, and coordinates unconditional `stop_listening()` before manual starts, restarts, profile switches, restores, and app shutdown.
+- **Version Metadata:** Bumped version metadata from `0.4.1` to `0.5.0` across `__init__.py`, `pyproject.toml`, AppStream metadata, `CHANGELOG.md`, `README.md`, and desktop metadata tests.
 
 ## [0.4.1] - 2026-12-30
 
