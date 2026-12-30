@@ -190,13 +190,16 @@ class MainWindow(QMainWindow):
         self.managed_runner = ManagedServerRunner(self)
         self.managed_runner.set_profile(active_profile)
         self.logs = JournalLogClient(self, unit_name=managed_unit)
+        active_backup_service = (
+            active_profile.backup_service if active_profile.is_systemd_managed else ""
+        )
         self.backup_service = BackupService(
             backup_root=Path(active_profile.backup_dir) if active_profile.backup_dir else None,
-            backup_service=active_profile.backup_service,
+            backup_service=active_backup_service,
             parent=self,
         )
         if not active_profile.backup_dir:
-            self.backup_service.set_context("", backup_service=active_profile.backup_service)
+            self.backup_service.set_context("", backup_service=active_backup_service)
         self.backup_verifier = BackupVerificationService(parent=self)
         self.storage_service = StorageService(
             target_path=self._server_dir,
@@ -518,6 +521,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
         self._setup_shortcuts()
+        self._sync_backup_mode_ui()
         self.restore_page.update_preflight_context(
             target_dir=self._server_dir,
             unit_name=(
@@ -696,9 +700,13 @@ class MainWindow(QMainWindow):
         )
         self.logs.set_unit_name(managed_unit)
         self.network_service.set_minecraft_port(profile.port)
-        self.backup_service.set_context(
-            profile.backup_dir, backup_service=profile.backup_service
+        active_backup_service = (
+            profile.backup_service if profile.is_systemd_managed else ""
         )
+        self.backup_service.set_context(
+            profile.backup_dir, backup_service=active_backup_service
+        )
+        self._sync_backup_mode_ui()
         self.storage_service.set_paths(self._server_dir, profile.backup_dir)
         self.player_service.set_server_context(self._server_dir, managed_unit)
 
@@ -1006,7 +1014,25 @@ class MainWindow(QMainWindow):
             return True, f"Run {self._active_profile.backup_service} now."
         if self.standalone_backup_service.is_running:
             return False, "A backup snapshot is currently running."
-        return True, "Create a non-destructive reflink copy of this server folder."
+        return (
+            True,
+            "Create a built-in non-destructive standalone snapshot (no external script required).",
+        )
+
+    def _sync_backup_mode_ui(self) -> None:
+        profile = getattr(self, "_active_profile", None)
+        standalone = (
+            profile is None
+            or profile.is_process_managed
+            or not bool(profile.backup_service)
+        )
+        if hasattr(self, "backups_page"):
+            self.backups_page.set_backup_mode(
+                standalone=standalone,
+                retention_count=self._settings.standalone_backup_retention,
+            )
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_backup_mode(standalone=standalone)
 
     def _effective_backup_root(self) -> Path:
         inv = self._last_backup_inventory
@@ -2022,6 +2048,7 @@ class MainWindow(QMainWindow):
             self.standalone_backup_service.set_retention_count(
                 settings.standalone_backup_retention
             )
+        self._sync_backup_mode_ui()
         self._sync_keep_awake()
         self._sync_auto_wake()
         self._evaluate_empty_server()

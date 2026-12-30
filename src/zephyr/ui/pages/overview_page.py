@@ -839,7 +839,17 @@ class OverviewPage(BasePage):
         self.operation_banner.set_message(message, tone)
         self.operation_banner.show()
 
+    def set_backup_mode(self, *, standalone: bool) -> None:
+        self._standalone_backup_mode = bool(standalone)
+        if self._standalone_backup_mode:
+            self.backup_badge.set_state("Standalone", "info")
+            self.backup_kv.set_value("timer", "Built-in (no systemd timer)")
+            self.backup_kv.set_value("next", "Manual or on-stop")
+            self.backup_kv.set_value("last", "Built-in reflink backups")
+
     def update_backup_timer(self, timer: BackupTimerStatus) -> None:
+        if getattr(self, "_standalone_backup_mode", False) and timer.active_state == "unknown":
+            return
         self.backup_badge.set_state(
             timer.active_state.upper(),
             systemd_tone(timer.active_state),
@@ -850,6 +860,8 @@ class OverviewPage(BasePage):
         self.backup_kv.set_value("next", timer.next_elapse or "—")
 
     def update_backup_service(self, service: BackupServiceStatus) -> None:
+        if getattr(self, "_standalone_backup_mode", False) and service.active_state == "unknown":
+            return
         suffix = f" ({service.result})" if service.result else ""
         self.backup_kv.set_value("last", f"{service.last_execution}{suffix}")
 

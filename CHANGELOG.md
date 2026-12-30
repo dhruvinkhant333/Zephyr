@@ -2,7 +2,14 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.1.0` is prepared on branch `feat/v1.1.0-appimage`, pending owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.1.1` is prepared on branch `fix/v1.1.1-backup-health`, pending owner review, commit, tag, and GitHub release.
+
+## [1.1.1] - 2026-12-30 (Prepared — `fix/v1.1.1-backup-health`)
+
+### Fixed
+- **False-Positive `"Backup script missing"` for Standalone Profiles:** Updated `compute_backup_health(..., require_script=True)` and `BackupService.refresh_inventory()` (`src/zephyr/core/backup.py`) so `managed_process` profiles (or profiles with no configured external `backup_service`) skip external script probing (`~/.local/bin/minecraft-backup`), omit `"Backup script missing"` from health issues, and report healthy standalone backup status based on snapshots, disk space, and actual errors. Preserved strict script existence checks for `systemd_user` profiles with a configured backup unit.
+- **Standalone Backup Mode UI Clarity:** Added `set_backup_mode()` on `BackupsPage` and `OverviewPage` (wired from `MainWindow`) so built-in standalone backup mode displays `Standalone` / `Built-in` / `Not required (built-in standalone backup)` instead of misleading `Missing` script or `UNKNOWN` systemd labels.
+- **Regression Tests & Patch Metadata:** Added focused standalone vs systemd missing-script regression tests in `tests/test_backup.py` and bumped patch version metadata to `1.1.1`.
 
 ## [1.1.0] - 2026-12-30 (Prepared — `feat/v1.1.0-appimage`)
 

@@ -215,6 +215,8 @@ def compute_backup_health(
     script_exists: bool,
     available_bytes: int | None,
     runs: tuple[BackupRunRecord, ...],
+    *,
+    require_script: bool = True,
 ) -> BackupHealthSummary:
     """Compute read-only backup health diagnostics and storage trends."""
     daily = [e for e in entries if e.category == "Daily"]
@@ -254,7 +256,7 @@ def compute_backup_health(
     issues: list[str] = []
     warnings: list[str] = []
 
-    if not script_exists:
+    if require_script and not script_exists:
         issues.append("Backup script missing")
     if not entries:
         warnings.append("No backup snapshots found")
@@ -272,10 +274,16 @@ def compute_backup_health(
     elif warnings:
         health_state = "Warning"
         summary_text = " · ".join(warnings)
-    else:
+    elif require_script:
         health_state = "Healthy"
         summary_text = (
             f"{len(daily)} daily / {len(weekly)} weekly automated snapshots; "
+            "sufficient disk headroom."
+        )
+    else:
+        health_state = "Healthy"
+        summary_text = (
+            f"Standalone backups ready ({len(entries)} snapshot(s)); "
             "sufficient disk headroom."
         )
 
@@ -338,17 +346,27 @@ class BackupService(QObject):
     def has_running_processes(self) -> bool:
         return self._runner.has_running_processes
 
+    @property
+    def uses_external_script(self) -> bool:
+        return bool(self._backup_service)
+
     def refresh_inventory(self) -> bool:
         if self._in_flight:
             return False
 
+        require_script = bool(self._backup_service)
+        effective_script_path = str(self._script_path) if require_script else ""
+
         if self._backup_root is None:
-            health = compute_backup_health((), False, None, ())
+            script_exists = self._script_path.is_file() if require_script else False
+            health = compute_backup_health(
+                (), script_exists, None, (), require_script=require_script
+            )
             self.inventory_received.emit(
                 BackupInventory(
                     backup_root="",
-                    script_path=str(self._script_path),
-                    script_exists=False,
+                    script_path=effective_script_path,
+                    script_exists=script_exists,
                     root_exists=False,
                     entries=(),
                     total_size_bytes=None,
@@ -362,14 +380,16 @@ class BackupService(QObject):
             return True
 
         root_exists = self._backup_root.is_dir()
-        script_exists = self._script_path.is_file()
+        script_exists = self._script_path.is_file() if require_script else False
         avail_bytes, fs_total = read_filesystem_capacity(self._backup_root)
 
         if not root_exists:
-            health = compute_backup_health((), script_exists, avail_bytes, ())
+            health = compute_backup_health(
+                (), script_exists, avail_bytes, (), require_script=require_script
+            )
             inventory = BackupInventory(
                 backup_root=str(self._backup_root),
-                script_path=str(self._script_path),
+                script_path=effective_script_path,
                 script_exists=script_exists,
                 root_exists=False,
                 entries=(),
@@ -410,7 +430,11 @@ class BackupService(QObject):
                 else ()
             )
             health = compute_backup_health(
-                entries, script_exists, avail_bytes, runs
+                entries,
+                script_exists,
+                avail_bytes,
+                runs,
+                require_script=require_script,
             )
 
             error = ""
@@ -420,7 +444,7 @@ class BackupService(QObject):
 
             inventory = BackupInventory(
                 backup_root=str(self._backup_root),
-                script_path=str(self._script_path),
+                script_path=effective_script_path,
                 script_exists=script_exists,
                 root_exists=True,
                 entries=tuple(entries),
