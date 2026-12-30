@@ -25,6 +25,7 @@ from leoworld_control_center.core.config_writer import (
     plan_whitelist_add,
     plan_whitelist_remove,
 )
+from leoworld_control_center.core.crash_explainer import analyze_server_crash
 from leoworld_control_center.core.crossplay import detect_geyser_crossplay
 from leoworld_control_center.core.host_resources import (
     classify_server_readiness,
@@ -104,6 +105,7 @@ from leoworld_control_center.models.session import KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
 from leoworld_control_center.models.tunnel import StandaloneBackupResult, TunnelStatus
 from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
+from leoworld_control_center.ui.components.crash_dialog import CrashExplainerDialog
 from leoworld_control_center.ui.components.create_server_dialog import (
     CreateServerDialog,
 )
@@ -437,6 +439,10 @@ class MainWindow(QMainWindow):
         self.overview_page.addons_requested.connect(self._on_addons_requested)
         self.overview_page.start_tunnel_requested.connect(self._on_start_tunnel_requested)
         self.overview_page.stop_tunnel_requested.connect(self._on_stop_tunnel_requested)
+        self.overview_page.diagnose_issue_requested.connect(
+            self._on_diagnose_issue_requested
+        )
+        self.overview_page.save_world_requested.connect(self._on_save_world_requested)
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -448,6 +454,16 @@ class MainWindow(QMainWindow):
 
         self.console_page.reload_requested.connect(self._reload_console)
         self.console_page.follow_toggled.connect(self._toggle_console_follow)
+        self.console_page.save_world_requested.connect(self._on_save_world_requested)
+        self.console_page.reload_whitelist_requested.connect(
+            self._on_reload_whitelist_requested
+        )
+        self.console_page.list_players_requested.connect(
+            self._on_list_players_requested
+        )
+        self.console_page.diagnose_issue_requested.connect(
+            self._on_diagnose_issue_requested
+        )
 
         self.players_page.refresh_requested.connect(self._refresh_players)
         self.players_page.whitelist_add_requested.connect(self._on_whitelist_add)
@@ -814,6 +830,72 @@ class MainWindow(QMainWindow):
 
     def _on_stop_tunnel_requested(self) -> None:
         self.tunnel_service.stop_tunnel()
+
+    def _on_diagnose_issue_requested(self) -> None:
+        analysis = analyze_server_crash(self._server_dir)
+        dlg = CrashExplainerDialog(
+            analysis,
+            advanced_mode=(self._settings.ui_mode == "advanced"),
+            parent=self,
+        )
+        dlg.exec()
+
+    def _on_save_world_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_save_all()
+        ):
+            self.statusBar().showMessage("Sent save-all to managed server.")
+            self.overview_page.set_operation_feedback(
+                "World save command sent (`save-all`). Check Live Console for confirmation.",
+                "success",
+            )
+        else:
+            self.statusBar().showMessage(
+                "Save World is only available while a managed server is running."
+            )
+
+    def _on_reload_whitelist_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_whitelist_reload()
+        ):
+            self.statusBar().showMessage("Sent whitelist reload to managed server.")
+        else:
+            self.statusBar().showMessage(
+                "Reload Whitelist is only available while a managed server is running."
+            )
+
+    def _on_list_players_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_list_players()
+        ):
+            self.statusBar().showMessage(
+                "Sent player list command (`list`) — check Live Console for output."
+            )
+        else:
+            self.statusBar().showMessage(
+                "List Players is only available while a managed server is running."
+            )
+
+    def _update_live_quick_actions(self) -> None:
+        is_managed = (
+            hasattr(self, "_active_profile")
+            and self._active_profile.is_process_managed
+        )
+        running = (
+            is_managed
+            and hasattr(self, "managed_runner")
+            and self.managed_runner.is_running
+            and self._server_active is True
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_managed_quick_actions(
+                is_managed=is_managed, running=running
+            )
+        if hasattr(self, "console_page"):
+            self.console_page.set_server_active(running)
 
     def _on_standalone_backup_finished(self, result: StandaloneBackupResult) -> None:
         if result.success:
@@ -1727,6 +1809,7 @@ class MainWindow(QMainWindow):
         can_stop = enabled and active
         self.overview_page.set_controls_enabled(can_start, can_stop)
         self.server_page.set_controls_enabled(can_start, can_stop)
+        self._update_live_quick_actions()
 
     def update_operation_state(self, state: str, message: str) -> None:
         if state in {"requesting", "verifying"}:

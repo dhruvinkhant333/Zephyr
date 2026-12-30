@@ -12,6 +12,7 @@ from leoworld_control_center.models.config_edits import (
     ConfigWriteResult,
     SafeServerTuning,
 )
+from leoworld_control_center.models.crash import CrashAnalysis
 from leoworld_control_center.models.diagnostics import (
     NetworkStatus,
     StorageStatus,
@@ -67,6 +68,7 @@ __all__ = [
     "ConfigDiffLine",
     "ConfigWritePlan",
     "ConfigWriteResult",
+    "CrashAnalysis",
     "CrossplayStatus",
     "EmptyServerCountdown",
     "HostMemoryStatus",
