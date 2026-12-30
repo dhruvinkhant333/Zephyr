@@ -2,7 +2,15 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.0.0` is prepared on branch `release/v1.0.0-final-polish` as the first stable release, pending owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.1.0` is prepared on branch `feat/v1.1.0-appimage`, pending owner review, commit, tag, and GitHub release.
+
+## [1.1.0] - 2026-12-30 (Prepared — `feat/v1.1.0-appimage`)
+
+### Added & Polished
+- **Automated Linux AppImage Packaging:** Added PyInstaller onedir spec (`packaging/zephyr.spec`) excluding unused heavy Qt modules (`QtWebEngine*`, `QtPdf*`, `Qt3D*`, `QtMultimedia`, `QtQuick`, `QtQml`, `QtCharts`, `QtDesigner`), AppImage assembly script (`packaging/build-appimage.sh` using `APPIMAGE_EXTRACT_AND_RUN=1` and generating `dist/SHA256SUMS.txt`), and GitHub Actions workflow (`.github/workflows/appimage.yml`) with headless smoke check, artifact upload, and automatic attachment to `v*` GitHub Releases.
+- **Frozen-Bundle Icon & CLI Polish:** Added `resolve_app_icon_path()` supporting PyInstaller `_MEIPASS` bundles alongside source/editable installs without crashing when missing, and added `--version` handling in `zephyr.app.main()` for lightweight AppImage smoke checks.
+- **Import Existing Server Backup Picker:** Added a **Browse...** folder picker button beside the optional **Backup Folder** field in `ImportServerDialog` so imported servers immediately surface existing snapshots.
+- **Version Metadata & Docs:** Bumped version metadata to `1.1.0` across `__init__.py`, `pyproject.toml`, AppStream metadata, `CHANGELOG.md`, `README.md` (added **Download AppImage (Recommended for Linux)** section), and `tests/test_desktop_integration.py` (added frozen icon resolution and `ImportServerDialog` backup folder tests).
 
 ## [1.0.0] - 2026-12-30 (Prepared — `release/v1.0.0-final-polish`)
 

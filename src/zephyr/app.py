@@ -9,9 +9,29 @@ from zephyr.core.single_instance import SingleInstanceGuard
 from zephyr.ui.main_window import MainWindow
 
 
+def resolve_app_icon_path() -> Path | None:
+    """Resolve bundled SVG icon path in both source and PyInstaller frozen builds."""
+    icon_name = f"{APP_ID}.svg"
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        base = Path(meipass)
+        candidates.append(base / "zephyr" / "assets" / icon_name)
+        candidates.append(base / "assets" / icon_name)
+    candidates.append(Path(__file__).resolve().parent / "assets" / icon_name)
+
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 def resolve_app_icon() -> QIcon:
-    bundled = Path(__file__).resolve().parent / "assets" / f"{APP_ID}.svg"
-    if bundled.is_file():
+    bundled = resolve_app_icon_path()
+    if bundled is not None:
         return QIcon.fromTheme(APP_ID, QIcon(str(bundled)))
     return QIcon.fromTheme(APP_ID)
 
@@ -30,6 +50,10 @@ def configure_application(app: QApplication) -> QIcon:
 
 
 def main():
+    if "--version" in sys.argv[1:]:
+        print(f"Zephyr {__version__}")
+        return 0
+
     app = QApplication(sys.argv)
     icon = configure_application(app)
 

@@ -141,6 +141,17 @@ class ImportServerDialog(QDialog):
         self.backup_dir_edit.setAccessibleDescription(
             "Optional local directory containing backup snapshots for this server."
         )
+        self.browse_backup_button = QPushButton("Browse...")
+        self.browse_backup_button.setAccessibleName("Browse backup directory")
+        self.browse_backup_button.setAccessibleDescription(
+            "Open a folder picker to select an optional backup snapshot directory for this server."
+        )
+        self.browse_backup_button.clicked.connect(self._browse_backup_dir)
+        backup_dir_row = QHBoxLayout()
+        backup_dir_row.setContentsMargins(0, 0, 0, 0)
+        backup_dir_row.setSpacing(8)
+        backup_dir_row.addWidget(self.backup_dir_edit, 1)
+        backup_dir_row.addWidget(self.browse_backup_button)
 
         self.systemd_unit_edit = QLineEdit()
         self.systemd_unit_edit.setPlaceholderText("Optional, e.g. my-mc.service")
@@ -169,7 +180,7 @@ class ImportServerDialog(QDialog):
         form.addRow("Server JAR", self.jar_combo)
         form.addRow("Max RAM", self.ram_cap_combo)
         form.addRow("JVM Preset", self.jvm_preset_combo)
-        form.addRow("Backup Folder", self.backup_dir_edit)
+        form.addRow("Backup Folder", backup_dir_row)
         form.addRow("systemd Unit (optional)", self.systemd_unit_edit)
         form.addRow("Backup Timer (optional)", self.backup_timer_edit)
         form.addRow("Backup Service (optional)", self.backup_service_edit)
@@ -210,6 +221,14 @@ class ImportServerDialog(QDialog):
         if chosen:
             self.dir_edit.setText(chosen)
             self.inspect_current_dir()
+
+    def _browse_backup_dir(self) -> None:
+        start_dir = self.backup_dir_edit.text().strip() or self.dir_edit.text().strip() or str(Path.home())
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Select Backup Snapshots Folder", start_dir
+        )
+        if chosen:
+            self.backup_dir_edit.setText(chosen)
 
     def _update_mode_note(self) -> None:
         is_systemd = bool(self.systemd_unit_edit.text().strip())
