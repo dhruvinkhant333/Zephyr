@@ -237,6 +237,8 @@ class PerformanceSnapshot:
     persistence_path: str = ""
     persistence_error: str = ""
     max_retained_samples: int = 360
+    cpu_count: int = 1
+    startup_grace_active: bool = False
 
 
 @dataclass(frozen=True)

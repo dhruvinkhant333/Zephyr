@@ -31,6 +31,15 @@ MAX_JOURNAL_WARNINGS = 15
 MAX_HISTORY_FILE_BYTES = 2 * 1024 * 1024
 MIN_CPU_SAMPLE_INTERVAL_SEC = 0.25
 DEFAULT_FLUSH_INTERVAL_SEC = 60.0
+DEFAULT_STARTUP_GRACE_SECONDS = 30
+
+
+def normalize_cpu_percent(raw_cpu_percent: float | None, cpu_count: int) -> float | None:
+    """Convert raw multi-core CPU % (0..N*100) into host-capacity % (0..100)."""
+    if raw_cpu_percent is None:
+        return None
+    cores = max(1, int(cpu_count))
+    return round(raw_cpu_percent / cores, 1)
 
 
 def default_performance_history_path() -> Path:
@@ -130,6 +139,8 @@ class PerformanceHistoryService(QObject):
         clock: Callable[[], float] | None = None,
         now_fn: Callable[[], datetime] | None = None,
         parent: QObject | None = None,
+        cpu_count: int | None = None,
+        startup_grace_seconds: int = DEFAULT_STARTUP_GRACE_SECONDS,
     ):
         super().__init__(parent)
         self._history_path = (
@@ -140,6 +151,8 @@ class PerformanceHistoryService(QObject):
         self._thresholds = thresholds or PerformanceThresholds()
         self._max_samples = max(10, min(int(max_samples), 5000))
         self._flush_interval_seconds = max(0.0, float(flush_interval_seconds))
+        self._cpu_count = max(1, int(cpu_count if cpu_count is not None else (os.cpu_count() or 1)))
+        self._startup_grace_seconds = max(0, int(startup_grace_seconds))
         self._clock = clock or time.monotonic
         self._now_fn = now_fn or datetime.now
 
@@ -181,6 +194,21 @@ class PerformanceHistoryService(QObject):
     @property
     def flush_interval_seconds(self) -> float:
         return self._flush_interval_seconds
+
+    @property
+    def cpu_count(self) -> int:
+        return self._cpu_count
+
+    @property
+    def startup_grace_seconds(self) -> int:
+        return self._startup_grace_seconds
+
+    def _is_in_startup_grace(self, sample: PerformanceSample | None) -> bool:
+        if sample is None or sample.active_state != "active":
+            return False
+        if self._startup_grace_seconds <= 0 or sample.uptime_seconds is None:
+            return False
+        return 0 <= sample.uptime_seconds < self._startup_grace_seconds
 
     def configure(
         self,
@@ -593,17 +621,30 @@ class PerformanceHistoryService(QObject):
                     self.incident_alert.emit(closed)
             return
 
-        self._evaluate_single_metric(
-            tracker=self._trackers["cpu"],
-            value=sample.instant_cpu_percent,
-            warn=t.cpu_warn_percent,
-            crit=t.cpu_crit_percent,
-            hysteresis=max(0.0, t.cpu_warn_percent - 5.0),
-            unit="%",
-            timestamp=sample.wall_timestamp,
-            sustained_req=t.sustained_samples,
-            recovery_req=t.recovery_samples,
-        )
+        in_startup_grace = self._is_in_startup_grace(sample)
+        if in_startup_grace:
+            cpu_tracker = self._trackers["cpu"]
+            cpu_tracker.breach_streak = 0
+            cpu_tracker.recovery_streak = 0
+        else:
+            host_cpu = normalize_cpu_percent(sample.instant_cpu_percent, self._cpu_count)
+            raw_cpu_note = (
+                f"of {self._cpu_count} cores; raw {sample.instant_cpu_percent:.1f}%"
+                if (self._cpu_count > 1 and sample.instant_cpu_percent is not None)
+                else ""
+            )
+            self._evaluate_single_metric(
+                tracker=self._trackers["cpu"],
+                value=host_cpu,
+                warn=t.cpu_warn_percent,
+                crit=t.cpu_crit_percent,
+                hysteresis=max(0.0, t.cpu_warn_percent - 5.0),
+                unit="%",
+                timestamp=sample.wall_timestamp,
+                sustained_req=t.sustained_samples,
+                recovery_req=t.recovery_samples,
+                value_context=raw_cpu_note,
+            )
         self._evaluate_single_metric(
             tracker=self._trackers["memory"],
             value=sample.effective_memory_mib,
@@ -636,6 +677,7 @@ class PerformanceHistoryService(QObject):
         timestamp: str,
         sustained_req: int,
         recovery_req: int,
+        value_context: str = "",
     ) -> None:
         if value is None:
             tracker.breach_streak = 0
@@ -652,6 +694,7 @@ class PerformanceHistoryService(QObject):
                 else OverloadSeverity.ELEVATED
             )
             val_fmt = f"{value:.1f}{unit}" if unit == "%" else f"{value:.0f}{unit}"
+            val_detail = f"{val_fmt} {value_context}" if value_context else val_fmt
             peak_fmt = (
                 f"{tracker.peak_value:.1f}{unit}"
                 if unit == "%"
@@ -674,7 +717,7 @@ class PerformanceHistoryService(QObject):
                     consecutive_samples=tracker.breach_streak,
                     peak_value_text=peak_fmt,
                     summary=(
-                        f"Sustained {tracker.metric.upper()} overload ({val_fmt}, "
+                        f"Sustained {tracker.metric.upper()} overload ({val_detail}, "
                         f"threshold {thresh_fmt})"
                     ),
                     explanation=(
@@ -703,7 +746,7 @@ class PerformanceHistoryService(QObject):
                     consecutive_samples=tracker.breach_streak,
                     peak_value_text=peak_fmt,
                     summary=(
-                        f"Sustained {tracker.metric.upper()} overload ({val_fmt}, "
+                        f"Sustained {tracker.metric.upper()} overload ({val_detail}, "
                         f"peak {peak_fmt})"
                     ),
                     explanation=(
@@ -761,6 +804,8 @@ class PerformanceHistoryService(QObject):
             if t.active_incident is not None
         )
 
+        startup_grace_active = self._is_in_startup_grace(latest)
+
         if latest is None or latest.active_state != "active":
             if latest is None:
                 sev = OverloadSeverity.UNAVAILABLE
@@ -787,6 +832,11 @@ class PerformanceHistoryService(QObject):
             sev = OverloadSeverity.NORMAL
             if self._server_paused:
                 summary = "Healthy — server idle-paused (empty)."
+            elif startup_grace_active:
+                summary = (
+                    f"Starting up — CPU overload alerts paused during warm-up "
+                    f"({self._startup_grace_seconds}s grace)."
+                )
             else:
                 summary = "Healthy — CPU and memory within configured thresholds."
 
@@ -812,4 +862,6 @@ class PerformanceHistoryService(QObject):
             persistence_path=str(self._history_path),
             persistence_error=self._persistence_error,
             max_retained_samples=self._max_samples,
+            cpu_count=self._cpu_count,
+            startup_grace_active=startup_grace_active,
         )

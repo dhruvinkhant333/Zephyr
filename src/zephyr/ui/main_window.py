@@ -531,6 +531,8 @@ class MainWindow(QMainWindow):
                 else self._active_profile.systemd_unit
             ),
         )
+        self.performance_page.set_source_mode(self._active_profile.is_process_managed)
+        self.sidebar.set_console_mode(self._active_profile.is_process_managed)
 
         root.addWidget(self.sidebar)
         root.addWidget(self.stack, 1)
@@ -713,6 +715,8 @@ class MainWindow(QMainWindow):
             profile.is_process_managed,
             profile.name if profile.is_process_managed else profile.systemd_unit,
         )
+        self.performance_page.set_source_mode(profile.is_process_managed)
+        self.sidebar.set_console_mode(profile.is_process_managed)
         self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
         self.managed_runner.set_profile(profile)
         self.tunnel_service.set_profile_id(profile.profile_id)
