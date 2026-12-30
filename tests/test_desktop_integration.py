@@ -4,20 +4,76 @@ import shutil
 import subprocess
 
 from zephyr import APP_ID, __version__
-from zephyr.app import configure_application, resolve_app_icon
+from zephyr.app import configure_application, resolve_app_icon, resolve_app_icon_path
 
 
 def test_app_version_and_desktop_metadata(qapp):
-    assert __version__ == "1.0.0"
+    assert __version__ == "1.1.0"
     assert APP_ID == "io.github.dhruvinkhant333.Zephyr"
 
     icon = configure_application(qapp)
     assert qapp.desktopFileName() == APP_ID
     assert qapp.applicationName() == "Zephyr"
     assert qapp.organizationName() == "Zephyr"
-    assert qapp.applicationVersion() == "1.0.0"
+    assert qapp.applicationVersion() == "1.1.0"
     assert not icon.isNull()
     assert not resolve_app_icon().isNull()
+
+
+def test_frozen_meipass_icon_resolution_and_missing_safety(tmp_path, monkeypatch):
+    import sys
+
+    frozen_icon = tmp_path / "zephyr" / "assets" / f"{APP_ID}.svg"
+    frozen_icon.parent.mkdir(parents=True)
+    frozen_icon.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    assert resolve_app_icon_path() == frozen_icon
+
+    # Missing _MEIPASS asset gracefully falls back without crashing.
+    empty_tmp = tmp_path / "empty"
+    empty_tmp.mkdir()
+    monkeypatch.setattr(sys, "_MEIPASS", str(empty_tmp), raising=False)
+    fallback = resolve_app_icon_path()
+    assert fallback is None or fallback.is_file()
+    assert resolve_app_icon() is not None
+
+
+def test_import_server_dialog_has_backup_folder_browse(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from zephyr.ui.components.profile_dialog import ImportServerDialog
+
+    srv = tmp_path / "my-server"
+    srv.mkdir()
+    (srv / "server.jar").write_bytes(b"fake")
+    backups = tmp_path / "my-backups"
+    backups.mkdir()
+
+    dlg = ImportServerDialog()
+    dlg.dir_edit.setText(str(srv))
+    assert hasattr(dlg, "browse_backup_button")
+    monkeypatch.setattr(
+        QFileDialog,
+        "getExistingDirectory",
+        lambda *_args, **_kwargs: str(backups),
+    )
+    dlg.browse_backup_button.click()
+    assert dlg.backup_dir_edit.text() == str(backups)
+    profile = dlg.build_profile()
+    assert profile.backup_dir == str(backups)
+
+
+def test_appimage_packaging_files_exist():
+    root = Path(__file__).resolve().parents[1]
+    spec = root / "packaging" / "zephyr.spec"
+    script = root / "packaging" / "build-appimage.sh"
+    workflow = root / ".github" / "workflows" / "appimage.yml"
+    assert spec.is_file()
+    assert script.is_file()
+    assert workflow.is_file()
+    spec_text = spec.read_text(encoding="utf-8")
+    assert "PySide6.QtWebEngineCore" in spec_text
+    assert "io.github.dhruvinkhant333.Zephyr.svg" in spec_text
 
 
 def test_checkbox_indicator_stylesheet_rules():

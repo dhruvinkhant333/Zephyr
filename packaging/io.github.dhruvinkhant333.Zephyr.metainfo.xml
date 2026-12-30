@@ -28,6 +28,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.1.0" date="2026-12-30">
+      <description>
+        <p>Zephyr v1.1.0: Automated Linux x86_64 AppImage packaging via PyInstaller onedir spec and GitHub Actions workflow (with SHA-256 checksums, headless smoke check, and automatic tag-release attachment), frozen-bundle SVG icon resolution with --version support, and an optional Backup Folder Browse picker in the Import Existing Server dialog.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-30">
       <description>
         <p>Zephyr v1.0.0 (first stable release): Universal Linux Minecraft Host+Play Hub featuring Paper/Fabric/Vanilla Create &amp; Import wizards, direct managed Java runner with ZGC/Aikar presets, non-destructive Safe 1-Click World Restore with automatic rollback, Read-Only Crash Explainer &amp; allowlisted live quick actions, lightweight localhost Idle Auto-Wake Proxy, pure Zephyr package/CLI/App-ID identity with non-destructive config migration, and crisp PySide6 6.12+ checkbox visibility polish.</p>

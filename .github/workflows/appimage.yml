@@ -1,0 +1,95 @@
+name: Build AppImage
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/appimage.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    name: Build Linux AppImage (x86_64)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install runtime libraries for PySide6 and AppImage smoke check
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl \
+            desktop-file-utils \
+            libdbus-1-3 \
+            libegl1 \
+            libfontconfig1 \
+            libgl1 \
+            libglib2.0-0 \
+            libxcb-cursor0 \
+            libxkbcommon0
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install Zephyr and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+          python -m pip install .
+
+      - name: Download appimagetool
+        run: |
+          curl -fSL \
+            -o "$RUNNER_TEMP/appimagetool-x86_64.AppImage" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x "$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+
+      - name: Build AppImage & SHA256SUMS
+        env:
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool-x86_64.AppImage
+          PYTHON_BIN: python
+          PYTHON_BIN_EXPLICIT: "1"
+        run: |
+          chmod +x packaging/build-appimage.sh
+          bash packaging/build-appimage.sh
+
+      - name: Headless AppImage smoke check
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          APPIMAGE="$(ls dist/Zephyr-*-x86_64.AppImage | head -n 1)"
+          test -x "$APPIMAGE"
+          OUT="$("$APPIMAGE" --version)"
+          echo "Smoke check output: $OUT"
+          echo "$OUT" | grep -q "^Zephyr "
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zephyr-appimage-x86_64
+          path: |
+            dist/Zephyr-*-x86_64.AppImage
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Attach AppImage to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Zephyr-*-x86_64.AppImage
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
