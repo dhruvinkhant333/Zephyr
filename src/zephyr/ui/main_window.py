@@ -126,6 +126,7 @@ HEAVY_SCAN_PAGES: frozenset[str] = frozenset({"backups", "storage", "restore"})
 from zephyr.ui.pages import (
     BackupsPage,
     ConsolePage,
+    GuidePage,
     NetworkPage,
     OverviewPage,
     PerformancePage,
@@ -442,6 +443,7 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(
             config_path=str(self.settings_manager.config_path)
         )
+        self.guide_page = GuidePage()
 
         self._pages: dict[str, QWidget] = {
             "overview": self.overview_page,
@@ -454,6 +456,7 @@ class MainWindow(QMainWindow):
             "storage": self.storage_page,
             "network": self.network_page,
             "settings": self.settings_page,
+            "guide": self.guide_page,
         }
         for page in self._pages.values():
             self.stack.addWidget(page)

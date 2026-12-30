@@ -2,7 +2,7 @@
 
 **Local-first Minecraft Host+Play Hub for Linux (Fedora / KDE Plasma)** — built with Python, PySide6 (Qt 6), zero ads, zero cloud lock-in, and zero third-party runtime pip dependencies beyond PySide6.
 
-> **Version:** `v1.1.1` (prepared on `fix/v1.1.1-backup-health`; pending owner review, tag, and publication).
+> **Version:** `v1.2.0` (prepared on `dev`; pending owner review, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 Zephyr).
 > **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
@@ -12,13 +12,15 @@
 
 Hosting Minecraft for friends on the same Linux laptop you play on shouldn't require juggling terminals, guesswork JVM flags, or bloated cloud launchers.
 
-- **Simple Mode (Default):** A calm, gamer-friendly 4-tab layout (`Overview`, `Players`, `Backups`, `Settings`) with plain-language controls, readiness badges, one-click friend invites, and safe presets.
-- **Advanced Mode (1-Click Toggle):** Reveals all 10 power-user tabs (`Server`, `Performance`, `Live Console`, `Restore`, `Storage`, `Network`, plus deep diagnostics and raw config keys) without losing anything.
+- **Simple Mode (Default):** A calm, gamer-friendly 5-tab layout (`Overview`, `Players`, `Backups`, `Settings`, `User Guide`) with plain-language controls, readiness badges, one-click friend invites, and safe presets.
+- **Advanced Mode (1-Click Toggle):** Reveals all 11 tabs (adding `Server`, `Performance`, `Live Console`, `Restore`, `Storage`, and `Network` with deep diagnostics and raw config keys) without losing anything.
 - **Local-First Security:** Servers bind to `127.0.0.1` by default, zero `shell=True` or `sudo`, and authentication secrets (`offline-utils-auth.json`, `playit.toml`) are never read or logged.
 
 ---
 
-## Key Features (`v1.1.1`)
+## Key Features (`v1.2.0`)
+
+- **Built-in Beginner User Guide:** Read-only, plain-language **User Guide** tab visible in both Simple Mode and Advanced Mode covering Quick Start, Daily Play Flow, Playing with Friends, Backups & Safe Restore, tab explanations, and Quick Troubleshooting.
 
 - **Pure Zephyr Engineering Identity:** Package renamed to `zephyr`, CLI entrypoint to `zephyr`, desktop/AppStream App-ID to `io.github.dhruvinkhant333.Zephyr`, generic default systemd unit names (`minecraft-server.service`, `minecraft-backup.service`, `minecraft-backup.timer`), and automatic non-destructive migration from `~/.config/leoworld-control-center` to `~/.config/zephyr`.
 
@@ -33,7 +35,7 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 - **Curated 1-Click Modrinth Essentials:** SHA-512 verified install and safe confined removal for 6 curated add-ons: `lithium`, `ferrite-core`, `geyser`, `floodgate`, `easyauth`, and `skinsrestorer` (automatically maps Fabric → `mods/`, Paper → `plugins/`, and marks Vanilla honestly incompatible).
 - **Safe Friend Sharing & Whitelist Safety Gate:** Built-in **Invite Friends** guide supporting **Tailscale Machine Share** (read-only Serve/Funnel posture inspection) and optional per-profile **`playitd --ipc stdio`** tunnels. Refuses to start a public `playit.gg` tunnel on an offline-mode server unless **Friends-Only Mode** (`white-list=true`) is enabled.
 - **Safe Atomic Config & Whitelist Edits:** Diff preview, explicit confirmation, `.pre-change-<timestamp>` backup copy, `O_NOFOLLOW` symlink checks, and atomic `os.replace()` for narrow `server.properties` tuning (including `enforce-secure-profile`) and exact-case `whitelist.json` Add/Remove — never touching `server-ip` or auth secret files.
-- **Backups, Verification & Observability:** Standalone non-destructive reflink backups (`cp -a --reflink=auto -T` + **Back Up Now**), legacy `leoworld-backup.service` integration, Minecraft 26.x + classic snapshot verification, restore preflight CLI guide, performance sparklines with overload alerts, and deduplicated desktop notifications.
+- **Backups, Verification & Observability:** Standalone non-destructive reflink backups (`cp -a --reflink=auto -T` + **Back Up Now**), `systemd_user` backup unit integration, Minecraft 26.x + classic snapshot verification, restore preflight CLI guide, multi-core-normalized performance sparklines with 30s startup grace and overload alerts, and deduplicated desktop notifications.
 
 ---
 
@@ -45,11 +47,11 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ### Download AppImage (Recommended for Linux)
 
-Download `Zephyr-1.1.1-x86_64.AppImage` (and optional `SHA256SUMS.txt`) from the [GitHub Releases](https://github.com/dhruvinkhant333/Zephyr/releases) page, then run:
+Download `Zephyr-1.2.0-x86_64.AppImage` (and optional `SHA256SUMS.txt`) from the [GitHub Releases](https://github.com/dhruvinkhant333/Zephyr/releases) page, then run:
 
 ```bash
-chmod +x Zephyr-1.1.1-x86_64.AppImage
-./Zephyr-1.1.1-x86_64.AppImage
+chmod +x Zephyr-1.2.0-x86_64.AppImage
+./Zephyr-1.2.0-x86_64.AppImage
 ```
 
 ### Install & Run From Source
@@ -111,7 +113,7 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 ## Known Limitations & Compatibility
 
 - **Linux & PySide6 Required:** Windows and macOS are **not** supported or tested.
-- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v1.1.1` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v1.2+`).
+- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v1.2.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v1.3+`).
 - **Live `playitd` IPC Variance:** `parse_playit_ipc_line()` defensively parses common JSON event shapes and was verified offline against a synthetic mock agent; real-world `playitd` IPC output formats may vary by agent release.
 - **Safe Non-Destructive World Restore:** Safe 1-click restore is implemented while preserving the previous directory at `.pre-restore-<timestamp>` and automatically rolling back on copy failure; manual CLI recovery steps remain available in Advanced Mode.
 - **Offline-Mode Identity:** When `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer and differing casing yields distinct offline UUIDv3 entries.

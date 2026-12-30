@@ -258,7 +258,7 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
     assert window.stack.currentWidget() is window.overview_page
 
     window.sidebar.advanced_mode_toggle.setChecked(True)
-    for idx, (key, _label, _desc) in enumerate(NAV_ITEMS, start=1):
+    for idx, (key, _label, _desc) in enumerate(NAV_ITEMS[:10], start=1):
         seq = f"Alt+{idx}" if idx <= 9 else "Alt+0"
         assert seq in shortcut_seqs
         shortcut_seqs[seq].activated.emit()
@@ -846,3 +846,60 @@ def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     assert "white-list=true" in sp.tuning_whitelist_check.text()
 
     window.close()
+
+
+def test_guide_page_accessible_in_both_modes_with_beginner_sections(tmp_path):
+    from PySide6.QtWidgets import QLabel
+
+    _app = QApplication.instance() or QApplication([])
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    try:
+        guide_btn = window.sidebar.button_for("guide")
+        assert guide_btn is not None
+        assert guide_btn.text() == "User Guide"
+
+        # Accessible in Simple Mode (default)
+        assert window.sidebar.is_advanced_mode is False
+        assert guide_btn.isHidden() is False
+        guide_btn.click()
+        assert window.stack.currentWidget() is window.guide_page
+
+        # Still accessible after toggling Advanced Mode ON and back OFF
+        window.sidebar.advanced_mode_toggle.setChecked(True)
+        assert guide_btn.isHidden() is False
+        window.navigate_to("guide")
+        assert window.stack.currentWidget() is window.guide_page
+        window.sidebar.advanced_mode_toggle.setChecked(False)
+        assert guide_btn.isHidden() is False
+        assert window.stack.currentWidget() is window.guide_page
+
+        # Core beginner sections present in plain everyday language
+        all_text = " ".join(
+            lbl.text() for lbl in window.guide_page.findChildren(QLabel)
+        )
+        for heading in (
+            "1. QUICK START",
+            "2. DAILY PLAY FLOW",
+            "3. PLAYING WITH FRIENDS",
+            "4. BACKUPS & SAFE RESTORE",
+            "5. SIMPLE MODE VS. ADVANCED MODE",
+            "6. QUICK TROUBLESHOOTING",
+        ):
+            assert heading in all_text
+        for phrase in (
+            "Ready for Players",
+            "Copy Join Address",
+            "Stop Session",
+            "Invite Friends",
+            "Back Up Now",
+            "Backup on Stop",
+            "Restore Selected...",
+            "safety copy",
+            "25565",
+        ):
+            assert phrase in all_text
+    finally:
+        window.close()

@@ -26,6 +26,7 @@ NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("storage", "Storage", "Read-only filesystem, Btrfs, and backup usage"),
     ("network", "Network", "Read-only Tailscale and local port diagnostics"),
     ("settings", "Settings", "Application preferences, Host+Play presets, and diagnostics"),
+    ("guide", "User Guide", "Plain-language tips for starting, sharing, backing up, and troubleshooting"),
 )
 
 SIMPLE_NAV_KEYS: frozenset[str] = frozenset({
@@ -33,6 +34,7 @@ SIMPLE_NAV_KEYS: frozenset[str] = frozenset({
     "players",
     "backups",
     "settings",
+    "guide",
 })
 
 
