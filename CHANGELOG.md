@@ -2,7 +2,16 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.6.0` is prepared on branch `refactor/pure-zephyr-identity` for owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `1.0.0` is prepared on branch `release/v1.0.0-final-polish` as the first stable release, pending owner review, commit, tag, and GitHub release.
+
+## [1.0.0] - 2026-12-30 (Prepared — `release/v1.0.0-final-polish`)
+
+### Fixed & Polished
+- **Checkbox Visibility on PySide6 6.12+ / KDE Plasma Wayland:** Added explicit `QCheckBox::indicator` rules (`16x16px`, `border-radius: 4px`, visible `#64748b` border unchecked, accent hover/fill states, and muted `#4b5563` disabled borders) in `src/zephyr/ui/styles/theme.py` so checkboxes remain crisp and unmistakable on dark themes.
+- **Stable `v1.0.0` Release Metadata & Docs:** Promoted version metadata to `1.0.0` across `__init__.py`, `pyproject.toml`, AppStream metadata, `CHANGELOG.md`, `README.md`, and desktop integration tests; added a stylesheet regression test asserting explicit `QCheckBox::indicator` styling.
+
+### Summary of First Stable Release (`v1.0.0`)
+- Universal Linux Minecraft Host+Play Hub (`zephyr` CLI, `io.github.dhruvinkhant333.Zephyr` App-ID) supporting Paper, Fabric, and Vanilla (`managed_process` and `systemd_user` profiles), optional Adoptium JRE setup, Host+Play JVM tuning, curated SHA-512 Modrinth essentials, Tailscale & `playitd --ipc` tunnel safety gates, non-destructive Safe 1-Click World Restore with automatic rollback, Read-Only Crash Explainer & allowlisted live quick actions, lightweight localhost Idle Auto-Wake Proxy, and non-destructive legacy config migration.
 
 ## [0.6.0] - 2026-12-30 (Prepared — `refactor/pure-zephyr-identity`)
 

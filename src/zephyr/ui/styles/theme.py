@@ -368,6 +368,48 @@ def build_stylesheet(theme_name: str = "obsidian") -> str:
             spacing: 8px;
         }}
 
+        QCheckBox:disabled {{
+            color: {p.text_muted};
+        }}
+
+        QCheckBox::indicator {{
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+            border: 1px solid #64748b;
+            background-color: {p.input_bg};
+        }}
+
+        QCheckBox::indicator:unchecked {{
+            border: 1px solid #64748b;
+            background-color: {p.input_bg};
+        }}
+
+        QCheckBox::indicator:unchecked:hover {{
+            border: 1px solid {p.accent_hover};
+            background-color: {p.elevated};
+        }}
+
+        QCheckBox::indicator:checked {{
+            border: 1px solid {p.accent};
+            background-color: {p.accent};
+        }}
+
+        QCheckBox::indicator:checked:hover {{
+            border: 1px solid {p.accent_hover};
+            background-color: {p.accent_hover};
+        }}
+
+        QCheckBox::indicator:disabled {{
+            border: 1px solid #4b5563;
+            background-color: {p.card};
+        }}
+
+        QCheckBox::indicator:checked:disabled {{
+            border: 1px solid #4b5563;
+            background-color: {p.elevated};
+        }}
+
         QPlainTextEdit#logViewer {{
             background-color: {p.input_bg};
             border: 1px solid {p.border};

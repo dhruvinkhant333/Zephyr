@@ -2,7 +2,7 @@
 
 **Local-first Minecraft Host+Play Hub for Linux (Fedora / KDE Plasma)** — built with Python, PySide6 (Qt 6), zero ads, zero cloud lock-in, and zero third-party runtime pip dependencies beyond PySide6.
 
-> **Version:** `v0.6.0` (prepared on `refactor/pure-zephyr-identity`; pending owner review, tag, and publication).
+> **Version:** `v1.0.0` (first stable release, prepared on `release/v1.0.0-final-polish`; pending owner review, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 Zephyr).
 > **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
@@ -18,7 +18,7 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ---
 
-## Key Features (`v0.6.0`)
+## Key Features (`v1.0.0`)
 
 - **Pure Zephyr Engineering Identity:** Package renamed to `zephyr`, CLI entrypoint to `zephyr`, desktop/AppStream App-ID to `io.github.dhruvinkhant333.Zephyr`, generic default systemd unit names (`minecraft-server.service`, `minecraft-backup.service`, `minecraft-backup.timer`), and automatic non-destructive migration from `~/.config/leoworld-control-center` to `~/.config/zephyr`.
 
@@ -102,7 +102,7 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 ## Known Limitations & Compatibility
 
 - **Linux & PySide6 Required:** Windows and macOS are **not** supported or tested.
-- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v0.6.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v0.7+`).
+- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v1.0.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v1.1+`).
 - **Live `playitd` IPC Variance:** `parse_playit_ipc_line()` defensively parses common JSON event shapes and was verified offline against a synthetic mock agent; real-world `playitd` IPC output formats may vary by agent release.
 - **Safe Non-Destructive World Restore:** Safe 1-click restore is implemented while preserving the previous directory at `.pre-restore-<timestamp>` and automatically rolling back on copy failure; manual CLI recovery steps remain available in Advanced Mode.
 - **Offline-Mode Identity:** When `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer and differing casing yields distinct offline UUIDv3 entries.
