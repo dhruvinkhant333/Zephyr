@@ -28,6 +28,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.1.1" date="2026-12-30">
+      <description>
+        <p>Zephyr v1.1.1: Fixed false-positive &quot;Backup script missing&quot; health errors for managed_process / standalone backup profiles (no external backup script required), kept external script checks for systemd_user profiles with a configured backup service, and updated Backups/Overview UI wording to clearly reflect built-in standalone backup mode.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-30">
       <description>
         <p>Zephyr v1.1.0: Automated Linux x86_64 AppImage packaging via PyInstaller onedir spec and GitHub Actions workflow (with SHA-256 checksums, headless smoke check, and automatic tag-release attachment), frozen-bundle SVG icon resolution with --version support, and an optional Backup Folder Browse picker in the Import Existing Server dialog.</p>

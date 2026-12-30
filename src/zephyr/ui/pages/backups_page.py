@@ -74,6 +74,7 @@ class BackupsPage(BasePage):
 
         self._entries: tuple[BackupEntry, ...] = ()
         self._verifications: dict[str, BackupVerificationResult] = {}
+        self._standalone_mode = False
         self._restore_allowed = False
         self._restore_block_reason = (
             "Stop the server and free the port before restoring a snapshot."
@@ -250,7 +251,51 @@ class BackupsPage(BasePage):
         self.timer_card.setVisible(adv)
         self.service_card.setVisible(adv)
 
+    def set_backup_mode(
+        self,
+        *,
+        standalone: bool,
+        retention_count: int | None = None,
+    ) -> None:
+        """Update labels cleanly between built-in standalone and systemd backup modes."""
+        self._standalone_mode = bool(standalone)
+        if self._standalone_mode:
+            retention_text = (
+                f"Keep latest {retention_count} snapshot(s)"
+                if retention_count and retention_count > 0
+                else "Keep all snapshots"
+            )
+            self.notice_banner.set_message(
+                "Built-in standalone backup mode: uses non-destructive reflink copies "
+                "(`cp -a --reflink=auto -T`). No external backup script or systemd unit is required.",
+                "info",
+            )
+            self.timer_badge.set_state("Standalone", "info")
+            self.timer_kv.set_value("unit", "Built-in (manual / on-stop)")
+            self.timer_kv.set_value("state", "No systemd timer required")
+            self.timer_kv.set_value("next", "—")
+            self.timer_kv.set_value("last_trigger", "—")
+            self.timer_kv.set_value("schedule", retention_text)
+            self.service_badge.set_state("Built-in", "info")
+            self.service_kv.set_value("unit", "Built-in standalone copy")
+            self.service_kv.set_value("state", "Ready (cp -a --reflink=auto)")
+            self.service_kv.set_value("last_run", "—")
+            self.service_kv.set_value("result", "—")
+            self.service_kv.set_value(
+                "script", "Not required (built-in standalone backup)"
+            )
+        else:
+            self.notice_banner.set_message(
+                "Read-only inspection: uses existing `minecraft-backup.timer` and `minecraft-backup.service`. "
+                "Retention (7 daily, 4 weekly) is never modified, no backups are triggered or deleted, and "
+                "verified structure does not guarantee live world bootability.",
+                "info",
+            )
+            self.timer_kv.set_value("schedule", "Daily around 04:00 (retention: 7 daily, 4 weekly)")
+
     def update_timer(self, timer: BackupTimerStatus) -> None:
+        if self._standalone_mode and timer.active_state == "unknown":
+            return
         self.timer_badge.set_state(
             timer.active_state.upper(),
             systemd_tone(timer.active_state),
@@ -263,6 +308,8 @@ class BackupsPage(BasePage):
         self.timer_kv.set_value("last_trigger", timer.last_trigger or "—")
 
     def update_service(self, service: BackupServiceStatus) -> None:
+        if self._standalone_mode and service.active_state == "unknown":
+            return
         self.service_badge.set_state(
             f"{service.active_state} / {service.sub_state}",
             systemd_tone(service.active_state),
@@ -284,10 +331,15 @@ class BackupsPage(BasePage):
         self._verifications = {
             k: v for k, v in self._verifications.items() if k in valid_paths
         }
-        script_state = "Present" if inventory.script_exists else "Missing"
-        self.service_kv.set_value(
-            "script", f"{inventory.script_path} ({script_state})"
-        )
+        if self._standalone_mode or not inventory.script_path:
+            self.service_kv.set_value(
+                "script", "Not required (built-in standalone backup)"
+            )
+        else:
+            script_state = "Present" if inventory.script_exists else "Missing"
+            self.service_kv.set_value(
+                "script", f"{inventory.script_path} ({script_state})"
+            )
         self.root_label.setText(f"Backup directory: {inventory.backup_root}")
 
         self.count_tile.set_value(
@@ -310,7 +362,11 @@ class BackupsPage(BasePage):
             self.health_banner.set_message(h.summary_text, tone if tone != "neutral" else "info")
             self.health_kv.set_value(
                 "counts",
-                f"{h.daily_count} daily (max 7) · {h.weekly_count} weekly (max 4) · {h.manual_count} manual",
+                (
+                    f"{h.manual_count} standalone snapshot(s) · {h.daily_count} daily · {h.weekly_count} weekly"
+                    if self._standalone_mode
+                    else f"{h.daily_count} daily (max 7) · {h.weekly_count} weekly (max 4) · {h.manual_count} manual"
+                ),
             )
             self.health_kv.set_value(
                 "range",

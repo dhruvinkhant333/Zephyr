@@ -279,3 +279,131 @@ def test_backup_service_uses_single_root_du_depth_3_for_snapshot_sizes(tmp_path,
     assert by_name["20261212-154228"].size_bytes == 1200
     assert by_name["20261207-040000"].size_bytes == 900
     assert "+20.0%" in inv.health.size_trend_text
+
+
+def test_compute_backup_health_standalone_vs_systemd_script_requirement():
+    entries = [
+        BackupEntry(
+            name="20261230-040000",
+            category="Manual",
+            path="/tmp/snap1",
+            timestamp_display="2026-12-30 04:00:00",
+            sort_timestamp=300.0,
+            size_bytes=4096,
+            has_world_level=True,
+        )
+    ]
+
+    standalone = compute_backup_health(
+        entries,
+        script_exists=False,
+        available_bytes=50 * 1024 ** 3,
+        runs=(),
+        require_script=False,
+    )
+    assert standalone.health_state == "Healthy"
+    assert "backup script missing" not in standalone.summary_text.lower()
+    assert "standalone" in standalone.summary_text.lower()
+
+    systemd = compute_backup_health(
+        entries,
+        script_exists=False,
+        available_bytes=50 * 1024 ** 3,
+        runs=(),
+        require_script=True,
+    )
+    assert systemd.health_state == "Attention Needed"
+    assert "backup script missing" in systemd.summary_text.lower()
+
+
+def test_backup_service_managed_vs_systemd_missing_script(tmp_path, monkeypatch, qapp):
+    from PySide6.QtCore import QProcess
+    from zephyr.core.process import CommandResult
+
+    snap = tmp_path / "20261230-040000"
+    (snap / "world").mkdir(parents=True)
+    (snap / "world" / "level.dat").write_bytes(b"ok")
+    missing_script = tmp_path / "does-not-exist-backup"
+
+    def _fake_du_runner(service):
+        def fake_run(program, args, callback, timeout_ms=15000):
+            stdout = f"2048\t{snap}\n2048\t{tmp_path}\n" if program == "du" else ""
+            callback(
+                CommandResult(
+                    program=program,
+                    args=tuple(args),
+                    exit_code=0,
+                    exit_status=QProcess.ExitStatus.NormalExit,
+                    stdout=stdout,
+                    stderr="",
+                )
+            )
+            return True
+
+        monkeypatch.setattr(service._runner, "run", fake_run)
+
+    # managed_process / no external backup unit -> no false-positive script error.
+    standalone_svc = BackupService(
+        backup_root=tmp_path,
+        script_path=missing_script,
+        backup_service="",
+    )
+    _fake_du_runner(standalone_svc)
+    standalone_received: list[BackupInventory] = []
+    standalone_svc.inventory_received.connect(standalone_received.append)
+    assert standalone_svc.uses_external_script is False
+    assert standalone_svc.refresh_inventory() is True
+    assert len(standalone_received) == 1
+    s_inv = standalone_received[0]
+    assert s_inv.script_path == ""
+    assert s_inv.script_exists is False
+    assert s_inv.health is not None
+    assert "backup script missing" not in s_inv.health.summary_text.lower()
+    assert s_inv.health.health_state != "Attention Needed"
+
+    # systemd_user with configured backup unit -> genuinely missing script still flagged.
+    systemd_svc = BackupService(
+        backup_root=tmp_path,
+        script_path=missing_script,
+        backup_service="minecraft-backup.service",
+    )
+    _fake_du_runner(systemd_svc)
+    systemd_received: list[BackupInventory] = []
+    systemd_svc.inventory_received.connect(systemd_received.append)
+    assert systemd_svc.uses_external_script is True
+    assert systemd_svc.refresh_inventory() is True
+    assert len(systemd_received) == 1
+    u_inv = systemd_received[0]
+    assert u_inv.script_path == str(missing_script)
+    assert u_inv.script_exists is False
+    assert u_inv.health is not None
+    assert u_inv.health.health_state == "Attention Needed"
+    assert "backup script missing" in u_inv.health.summary_text.lower()
+
+
+def test_backup_pages_render_standalone_mode_without_missing_script_text(qapp, tmp_path):
+    from zephyr.ui.pages.backups_page import BackupsPage
+    from zephyr.ui.pages.overview_page import OverviewPage
+
+    bp = BackupsPage()
+    bp.set_backup_mode(standalone=True, retention_count=7)
+    bp.update_inventory(
+        BackupInventory(
+            backup_root=str(tmp_path),
+            script_path="",
+            script_exists=False,
+            root_exists=True,
+            entries=(),
+            health=compute_backup_health((), False, 50 * 1024 ** 3, (), require_script=False),
+        )
+    )
+    assert "Not required" in bp.service_kv._values["script"].text()
+    assert "Missing" not in bp.service_kv._values["script"].text()
+    assert bp.health_badge.text() == "Warning"
+    assert "script missing" not in bp.health_banner.label.text().lower()
+
+    op = OverviewPage()
+    op.set_backup_mode(standalone=True)
+    op.update_backup_timer(BackupTimerStatus(active_state="unknown", sub_state="unknown"))
+    assert op.backup_badge.text() == "Standalone"
+    assert "Built-in" in op.backup_kv._values["timer"].text()
