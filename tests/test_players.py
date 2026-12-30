@@ -4,30 +4,30 @@ from pathlib import Path
 from PySide6.QtCore import QProcess
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.players import (
+from zephyr.core.players import (
     PlayerInventoryService,
     _safe_read_json_list,
     compute_offline_uuid,
     evaluate_owner_identity,
     parse_sanitized_journal_sessions,
 )
-from leoworld_control_center.core.process import CommandResult
-from leoworld_control_center.core.server_config import (
+from zephyr.core.process import CommandResult
+from zephyr.core.server_config import (
     ServerConfigInfo,
     read_server_config,
 )
-from leoworld_control_center.core.server_diagnostics import (
+from zephyr.core.server_diagnostics import (
     encode_varint,
     parse_slp_response,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.players import (
+from zephyr.core.settings import SettingsManager
+from zephyr.models.players import (
     PlayerDataState,
     PlayerInventory,
 )
-from leoworld_control_center.models.server_status import ServerProcessHealth
-from leoworld_control_center.models.settings import AppSettings, DEFAULT_OWNER_USERNAME
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.server_status import ServerProcessHealth
+from zephyr.models.settings import AppSettings, DEFAULT_OWNER_USERNAME
+from zephyr.ui.main_window import MainWindow
 
 
 def _cfg(tmp_path: Path, **overrides) -> ServerConfigInfo:
@@ -182,7 +182,7 @@ def test_parse_sanitized_journal_sessions_strips_ips_and_ignores_auth_or_chat():
 def test_parse_slp_response_extracts_players_sample_and_hide_property(tmp_path):
     payload_obj = {
         "version": {"name": "26.4"},
-        "description": {"text": "LeoWorld 26.4"},
+        "description": {"text": "Minecraft Server"},
         "players": {
             "online": 1,
             "max": 5,

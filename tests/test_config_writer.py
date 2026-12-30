@@ -7,19 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from leoworld_control_center.core.config_writer import (
+from zephyr.core.config_writer import (
     apply_config_plan,
     plan_laptop_host_play_preset,
     plan_server_properties_edit,
     plan_whitelist_add,
     plan_whitelist_remove,
 )
-from leoworld_control_center.core.players import compute_offline_uuid
-from leoworld_control_center.models.config_edits import (
+from zephyr.core.players import compute_offline_uuid
+from zephyr.models.config_edits import (
     LAPTOP_HOST_PLAY_PRESET,
     SafeServerTuning,
 )
-from leoworld_control_center.models.settings import AppSettings
+from zephyr.models.settings import AppSettings
 
 
 FIXED_NOW = datetime(2026, 12, 29, 18, 30, 0)

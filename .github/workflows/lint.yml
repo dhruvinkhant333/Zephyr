@@ -54,10 +54,10 @@ jobs:
 
       - name: Validate desktop entry and AppStream XML well-formedness
         run: |
-          desktop-file-validate packaging/org.leoworld.ControlCenter.desktop
+          desktop-file-validate packaging/io.github.dhruvinkhant333.Zephyr.desktop
           python - <<'PY'
           import xml.etree.ElementTree as ET
-          ET.parse("packaging/org.leoworld.ControlCenter.metainfo.xml")
+          ET.parse("packaging/io.github.dhruvinkhant333.Zephyr.metainfo.xml")
           print("AppStream XML parsed cleanly.")
           PY
 

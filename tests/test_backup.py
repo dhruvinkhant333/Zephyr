@@ -2,7 +2,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.backup import (
+from zephyr.core.backup import (
     BackupService,
     compute_backup_health,
     discover_backup_entries,
@@ -10,8 +10,8 @@ from leoworld_control_center.core.backup import (
     parse_backup_timestamp,
     parse_du_output,
 )
-from leoworld_control_center.core.process import AsyncCommandRunner, format_bytes
-from leoworld_control_center.models.backup_status import (
+from zephyr.core.process import AsyncCommandRunner, format_bytes
+from zephyr.models.backup_status import (
     BackupEntry,
     BackupInventory,
     BackupServiceStatus,
@@ -27,7 +27,7 @@ def test_parse_backup_timestamp_standard():
 
 def test_parse_backup_timestamp_prefixed():
     display, sort_ts = parse_backup_timestamp(
-        "LeoWorld-26.4-20261211-151655", 0.0
+        "MinecraftServer-20261211-151655", 0.0
     )
     assert display == "2026-12-11 15:16:55"
     assert sort_ts > 0
@@ -94,7 +94,7 @@ def test_discover_backup_entries_ignores_hidden_and_reads_structure(tmp_path):
 
 def test_backup_service_missing_root_reports_cleanly(tmp_path, qapp):
     missing = tmp_path / "does-not-exist"
-    script = tmp_path / "leoworld-backup"
+    script = tmp_path / "minecraft-backup"
     service = BackupService(backup_root=missing, script_path=script)
 
     received: list[BackupInventory] = []
@@ -182,10 +182,10 @@ def test_format_bytes():
 
 def test_parse_backup_journal_and_compute_health():
     journal = (
-        "2026-12-11T15:45:22+05:30 mc-host systemd[2150]: Starting leoworld-backup.service - Create verified LeoWorld backup...\n"
-        "2026-12-11T15:45:23+05:30 mc-host leoworld-backup[93917]: ===== BACKUP SUCCESS =====\n"
-        "2026-12-11T15:45:23+05:30 mc-host leoworld-backup[93956]: 2.3G        /srv/minecraft/backups/automated/daily/20261211-154523/server\n"
-        "2026-12-11T15:45:23+05:30 mc-host systemd[2150]: Finished leoworld-backup.service - Create verified LeoWorld backup.\n"
+        "2026-12-11T15:45:22+05:30 mc-host systemd[2150]: Starting minecraft-backup.service - Create verified LeoWorld backup...\n"
+        "2026-12-11T15:45:23+05:30 mc-host minecraft-backup[93917]: ===== BACKUP SUCCESS =====\n"
+        "2026-12-11T15:45:23+05:30 mc-host minecraft-backup[93956]: 2.3G        /srv/minecraft/backups/automated/daily/20261211-154523/server\n"
+        "2026-12-11T15:45:23+05:30 mc-host systemd[2150]: Finished minecraft-backup.service - Create verified LeoWorld backup.\n"
     )
     runs = parse_backup_journal(journal)
     assert len(runs) == 1
@@ -226,7 +226,7 @@ def test_parse_backup_journal_and_compute_health():
 
 def test_backup_service_uses_single_root_du_depth_3_for_snapshot_sizes(tmp_path, monkeypatch, qapp):
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.process import CommandResult
+    from zephyr.core.process import CommandResult
 
     daily1 = tmp_path / "automated" / "daily" / "20261211-154228"
     daily2 = tmp_path / "automated" / "daily" / "20261212-154228"
@@ -235,7 +235,7 @@ def test_backup_service_uses_single_root_du_depth_3_for_snapshot_sizes(tmp_path,
         (p / "server" / "world").mkdir(parents=True)
         (p / "server" / "world" / "level.dat").write_bytes(b"ok")
 
-    script = tmp_path / "leoworld-backup"
+    script = tmp_path / "minecraft-backup"
     script.write_text("#!/bin/sh\n", encoding="utf-8")
 
     service = BackupService(backup_root=tmp_path, script_path=script)

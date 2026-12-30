@@ -3,26 +3,26 @@ import json
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from leoworld_control_center.core.performance_history import (
+from zephyr.core.performance_history import (
     MAX_HISTORY_FILE_BYTES,
     PerformanceHistoryService,
     compute_instant_cpu_percent,
     parse_performance_journal_lines,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.backup_status import BackupServiceStatus
-from leoworld_control_center.models.performance import (
+from zephyr.core.settings import SettingsManager
+from zephyr.models.backup_status import BackupServiceStatus
+from zephyr.models.performance import (
     OverloadSeverity,
     PerformanceSample,
     PerformanceThresholds,
 )
-from leoworld_control_center.models.server_status import (
+from zephyr.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
 )
-from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.components.sparkline import TrendChartWidget
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.models.settings import AppSettings
+from zephyr.ui.components.sparkline import TrendChartWidget
+from zephyr.ui.main_window import MainWindow
 
 
 class FakeClock:

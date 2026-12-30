@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Zephyr
+GenericName=Minecraft Host+Play Hub
+Comment=Local-first Minecraft Host+Play Hub for managing sessions, friends, backups, and diagnostics
+Exec=zephyr
+Icon=io.github.dhruvinkhant333.Zephyr
+Terminal=false
+Categories=System;Monitor;
+Keywords=minecraft;zephyr;systemd;server;backups;tailscale;
+StartupNotify=true
+StartupWMClass=io.github.dhruvinkhant333.Zephyr
+SingleMainWindow=true

@@ -1,19 +1,19 @@
 from PySide6.QtCore import QProcess, QStandardPaths
 from PySide6.QtWidgets import QApplication
 
-from leoworld_control_center.core.logs import (
+from zephyr.core.logs import (
     MAX_LOG_LIMIT,
     JournalLogClient,
     clamp_log_limit,
     split_log_lines,
 )
-from leoworld_control_center.core.settings import (
+from zephyr.core.settings import (
     SettingsManager,
     default_settings_path,
 )
-from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.main_window import MainWindow
-from leoworld_control_center.ui.pages.console_page import ConsolePage
+from zephyr.models.settings import AppSettings
+from zephyr.ui.main_window import MainWindow
+from zephyr.ui.pages.console_page import ConsolePage
 
 
 def test_split_log_lines_handles_partial_chunks():
@@ -100,7 +100,73 @@ def test_default_settings_path_uses_xdg_config_dir(tmp_path, monkeypatch):
         lambda _loc: str(tmp_path),
     )
     path = default_settings_path()
-    assert path == tmp_path / "leoworld-control-center" / "settings.json"
+    assert path == tmp_path / "zephyr" / "settings.json"
+
+
+def test_legacy_config_migration_copies_nondestructively_and_refuses_symlinks(
+    tmp_path, monkeypatch
+):
+    from zephyr.core.profiles import ProfileManager
+    from zephyr.core.settings import migrate_legacy_config_file
+
+    monkeypatch.setattr(
+        QStandardPaths,
+        "writableLocation",
+        lambda _loc: str(tmp_path),
+    )
+
+    legacy_dir = tmp_path / "leoworld-control-center"
+    legacy_dir.mkdir()
+    legacy_settings = legacy_dir / "settings.json"
+    legacy_settings.write_text(
+        '{"theme": "slate", "ui_mode": "advanced", "auto_wake_enabled": true}\n',
+        encoding="utf-8",
+    )
+    legacy_profiles = legacy_dir / "profiles.json"
+    legacy_profiles.write_text(
+        '{"version": 1, "active_profile_id": "custom-1", "profiles": ['
+        '{"profile_id": "custom-1", "name": "My Server", "server_dir": "/tmp/srv", '
+        '"runner_mode": "systemd_user", "systemd_unit": "my-custom-mc.service"}]}\n',
+        encoding="utf-8",
+    )
+
+    # Default load migrates both files non-destructively.
+    loaded_settings = SettingsManager().load()
+    assert loaded_settings.theme == "slate"
+    assert loaded_settings.ui_mode == "advanced"
+    assert loaded_settings.auto_wake_enabled is True
+    assert (tmp_path / "zephyr" / "settings.json").is_file()
+    assert legacy_settings.is_file()
+
+    loaded_profile = ProfileManager().load()
+    assert loaded_profile.profile_id == "custom-1"
+    assert loaded_profile.systemd_unit == "my-custom-mc.service"
+    assert (tmp_path / "zephyr" / "profiles.json").is_file()
+    assert legacy_profiles.is_file()
+
+    # Existing destination file is never overwritten.
+    (tmp_path / "zephyr" / "settings.json").write_text('{"theme": "obsidian"}\n', encoding="utf-8")
+    assert migrate_legacy_config_file("settings.json", base_dir=tmp_path) is False
+    assert SettingsManager().load().theme == "obsidian"
+
+    # Symlinked legacy directory is refused cleanly.
+    sym_base = tmp_path / "sym_base"
+    sym_base.mkdir()
+    real_legacy = tmp_path / "real_legacy"
+    real_legacy.mkdir()
+    (real_legacy / "settings.json").write_text('{"theme": "slate"}\n', encoding="utf-8")
+    (sym_base / "leoworld-control-center").symlink_to(real_legacy)
+    assert migrate_legacy_config_file("settings.json", base_dir=sym_base) is False
+    assert not (sym_base / "zephyr" / "settings.json").exists()
+
+    # Symlinked source file inside real legacy dir is refused cleanly.
+    file_sym_base = tmp_path / "file_sym_base"
+    (file_sym_base / "leoworld-control-center").mkdir(parents=True)
+    (file_sym_base / "leoworld-control-center" / "settings.json").symlink_to(
+        real_legacy / "settings.json"
+    )
+    assert migrate_legacy_config_file("settings.json", base_dir=file_sym_base) is False
+    assert not (file_sym_base / "zephyr" / "settings.json").exists()
 
 
 def test_repeated_navigation_and_follow_do_not_duplicate_processes(
@@ -146,7 +212,7 @@ def test_repeated_navigation_and_follow_do_not_duplicate_processes(
 
 
 def test_redact_sensitive_text_shared_helper():
-    from leoworld_control_center.core.process import redact_sensitive_text
+    from zephyr.core.process import redact_sensitive_text
 
     sample = (
         "line1 /login alice s3cr3tPass\n"
@@ -172,7 +238,7 @@ def test_redact_sensitive_text_shared_helper():
 
 def test_journal_log_client_redacts_history_and_follow_output(monkeypatch):
     from PySide6.QtCore import QCoreApplication
-    from leoworld_control_center.core.process import CommandResult
+    from zephyr.core.process import CommandResult
 
     _app = QCoreApplication.instance() or QCoreApplication([])
     client = JournalLogClient()
@@ -247,7 +313,7 @@ def test_journal_log_client_redacts_history_and_follow_output(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        "leoworld_control_center.core.logs.QProcess",
+        "zephyr.core.logs.QProcess",
         type(
             "QProcessProxy",
             (),

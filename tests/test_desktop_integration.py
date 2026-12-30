@@ -3,18 +3,19 @@ import os
 import shutil
 import subprocess
 
-from leoworld_control_center import APP_ID, __version__
-from leoworld_control_center.app import configure_application, resolve_app_icon
+from zephyr import APP_ID, __version__
+from zephyr.app import configure_application, resolve_app_icon
 
 
 def test_app_version_and_desktop_metadata(qapp):
-    assert __version__ == "0.5.0"
-    assert APP_ID == "org.leoworld.ControlCenter"
+    assert __version__ == "0.6.0"
+    assert APP_ID == "io.github.dhruvinkhant333.Zephyr"
 
     icon = configure_application(qapp)
     assert qapp.desktopFileName() == APP_ID
     assert qapp.applicationName() == "Zephyr"
-    assert qapp.applicationVersion() == "0.5.0"
+    assert qapp.organizationName() == "Zephyr"
+    assert qapp.applicationVersion() == "0.6.0"
     assert not icon.isNull()
     assert not resolve_app_icon().isNull()
 
@@ -23,7 +24,7 @@ def test_packaging_files_exist_and_desktop_entry_validates():
     root = Path(__file__).resolve().parents[1]
     desktop = root / "packaging" / f"{APP_ID}.desktop"
     metainfo = root / "packaging" / f"{APP_ID}.metainfo.xml"
-    icon = root / "src" / "leoworld_control_center" / "assets" / f"{APP_ID}.svg"
+    icon = root / "src" / "zephyr" / "assets" / f"{APP_ID}.svg"
 
     assert desktop.is_file()
     assert metainfo.is_file()
@@ -31,6 +32,7 @@ def test_packaging_files_exist_and_desktop_entry_validates():
 
     content = desktop.read_text(encoding="utf-8")
     assert "Name=Zephyr" in content
+    assert "Exec=zephyr" in content
     assert f"Icon={APP_ID}" in content
     assert f"StartupWMClass={APP_ID}" in content
 
@@ -54,6 +56,14 @@ def test_install_and_uninstall_desktop_scripts_preserve_unrelated_files(tmp_path
     apps_dir.mkdir(parents=True)
     unrelated = apps_dir / "unrelated-app.desktop"
     unrelated.write_text("[Desktop Entry]\nName=Other\n", encoding="utf-8")
+    legacy_line = next(
+        line
+        for line in install_script.read_text(encoding="utf-8").splitlines()
+        if line.startswith("LEGACY_APP_ID=")
+    )
+    legacy_id = legacy_line.split("=", 1)[1].strip().strip('"')
+    legacy_desktop = apps_dir / f"{legacy_id}.desktop"
+    legacy_desktop.write_text("[Desktop Entry]\nName=Old\n", encoding="utf-8")
 
     env = dict(os.environ, XDG_DATA_HOME=str(tmp_path))
     ins = subprocess.run(
@@ -64,6 +74,7 @@ def test_install_and_uninstall_desktop_scripts_preserve_unrelated_files(tmp_path
         check=False,
     )
     assert ins.returncode == 0, ins.stderr
+    assert not legacy_desktop.exists()
 
     installed_desktop = apps_dir / f"{APP_ID}.desktop"
     installed_icon = (

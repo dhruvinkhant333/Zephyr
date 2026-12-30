@@ -6,25 +6,25 @@ from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 import pytest
 
-from leoworld_control_center.core.backup import LOW_DISK_THRESHOLD_BYTES
-from leoworld_control_center.core.backup_verify import verify_backup_snapshot
-from leoworld_control_center.core.safe_restore import (
+from zephyr.core.backup import LOW_DISK_THRESHOLD_BYTES
+from zephyr.core.backup_verify import verify_backup_snapshot
+from zephyr.core.safe_restore import (
     SafeRestoreService,
     execute_safe_restore,
     validate_safe_restore_plan,
 )
-from leoworld_control_center.models.backup_status import (
+from zephyr.models.backup_status import (
     BackupEntry,
     BackupInventory,
 )
-from leoworld_control_center.models.diagnostics import NetworkStatus
-from leoworld_control_center.models.restore import SafeRestorePlan, SafeRestoreResult
-from leoworld_control_center.models.server_status import ServerStatus
-from leoworld_control_center.ui.components.restore_confirm_dialog import (
+from zephyr.models.diagnostics import NetworkStatus
+from zephyr.models.restore import SafeRestorePlan, SafeRestoreResult
+from zephyr.models.server_status import ServerStatus
+from zephyr.ui.components.restore_confirm_dialog import (
     SafeRestoreConfirmDialog,
 )
-from leoworld_control_center.ui.pages.backups_page import BackupsPage
-from leoworld_control_center.ui.pages.restore_page import RestorePage
+from zephyr.ui.pages.backups_page import BackupsPage
+from zephyr.ui.pages.restore_page import RestorePage
 
 
 @pytest.fixture(scope="module")
@@ -498,8 +498,8 @@ def test_restore_page_keeps_manual_steps_and_gates_safe_restore(qapp, tmp_path: 
 
 
 def test_mainwindow_blocks_actions_while_restore_running(qapp, tmp_path: Path, monkeypatch):
-    from leoworld_control_center.core.settings import SettingsManager
-    from leoworld_control_center.ui.main_window import MainWindow
+    from zephyr.core.settings import SettingsManager
+    from zephyr.ui.main_window import MainWindow
 
     settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
     win = MainWindow(

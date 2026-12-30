@@ -9,7 +9,7 @@ from PySide6.QtNetwork import QTcpSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 import pytest
 
-from leoworld_control_center.core.auto_wake import (
+from zephyr.core.auto_wake import (
     DENIED_DISCONNECT_REASON,
     MAX_CONNECTION_BUFFER_BYTES,
     SLEEPING_MOTD,
@@ -26,12 +26,12 @@ from leoworld_control_center.core.auto_wake import (
     parse_handshake_packet,
     parse_login_start_username,
 )
-from leoworld_control_center.core.settings import SettingsManager
-from leoworld_control_center.models.session import AutoWakeStatus
-from leoworld_control_center.models.settings import AppSettings
-from leoworld_control_center.ui.main_window import MainWindow
-from leoworld_control_center.ui.pages.overview_page import OverviewPage
-from leoworld_control_center.ui.pages.settings_page import SettingsPage
+from zephyr.core.settings import SettingsManager
+from zephyr.models.session import AutoWakeStatus
+from zephyr.models.settings import AppSettings
+from zephyr.ui.main_window import MainWindow
+from zephyr.ui.pages.overview_page import OverviewPage
+from zephyr.ui.pages.settings_page import SettingsPage
 
 
 @pytest.fixture(scope="module")

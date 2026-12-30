@@ -1,7 +1,7 @@
 import json
 import struct
 
-from leoworld_control_center.core.server_diagnostics import (
+from zephyr.core.server_diagnostics import (
     ServerDiagnosticsService,
     build_slp_status_request,
     decode_varint,
@@ -9,7 +9,7 @@ from leoworld_control_center.core.server_diagnostics import (
     parse_ps_output,
     parse_slp_response,
 )
-from leoworld_control_center.models.server_status import (
+from zephyr.models.server_status import (
     ServerProcessHealth,
     ServerStatus,
     format_duration_seconds,
@@ -79,7 +79,7 @@ def test_slp_request_and_response_parsing():
     payload_obj = {
         "version": {"name": "26.4", "protocol": 778},
         "players": {"max": 5, "online": 2},
-        "description": {"text": "LeoWorld 26.4"},
+        "description": {"text": "Minecraft Server"},
     }
     json_bytes = json.dumps(payload_obj).encode("utf-8")
     inner = b"\x00" + encode_varint(len(json_bytes)) + json_bytes
@@ -93,7 +93,7 @@ def test_slp_request_and_response_parsing():
         "players_online": 2,
         "players_max": 5,
         "slp_version": "26.4",
-        "slp_motd": "LeoWorld 26.4",
+        "slp_motd": "Minecraft Server",
     }
 
     assert parse_slp_response(b"") is None

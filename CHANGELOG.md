@@ -2,7 +2,15 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.5.0` is prepared on branch `feat/v0.5-safe-restore` for owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`). `0.6.0` is prepared on branch `refactor/pure-zephyr-identity` for owner review, commit, tag, and GitHub release.
+
+## [0.6.0] - 2026-12-30 (Prepared — `refactor/pure-zephyr-identity`)
+
+### Changed
+- **Pure Zephyr Package, CLI & App-ID Migration:** Renamed Python package to `zephyr` (`src/zephyr/`), added `src/zephyr/main.py` with `zephyr = "zephyr.main:main"` in `pyproject.toml`, renamed bundled icon/desktop/AppStream files to `io.github.dhruvinkhant333.Zephyr`, and updated `QApplication` metadata (`setApplicationName("Zephyr")`, `setOrganizationName("Zephyr")`, `setDesktopFileName("io.github.dhruvinkhant333.Zephyr")`), desktop install/uninstall scripts (removing obsolete legacy desktop files cleanly), and GitHub Actions workflows.
+- **Non-Destructive Config Migration:** Moved default XDG config directory from `~/.config/leoworld-control-center` to `~/.config/zephyr` for `settings.json`, `profiles.json`, `performance_history.json`, and `tunnels/`. Added symlink-safe, bounded `migrate_legacy_config_file()` (invoked only on default-path loads when target JSON is absent) that copies `settings.json` / `profiles.json` atomically without deleting the legacy directory.
+- **Generic Default Unit & Folder Names:** Replaced hardcoded legacy defaults (`leoworld-26.4.service`, `leoworld-backup.service`, `leoworld-backup.timer`, `LeoWorld-26.4`) with generic defaults (`minecraft-server.service`, `minecraft-backup.service`, `minecraft-backup.timer`, `MinecraftServer`) while preserving full compatibility with any user-configured unit name in migrated `profiles.json`.
+- **Branding & Version Metadata:** Updated active branding across `README.md`, `SECURITY.md`, `CONTRIBUTING.md`, `AGENTS.md`, AppStream metadata, and bumped version metadata to `0.6.0`. Historical `v0.1.0`–`v0.3.0` changelog entries remain unchanged as accurate history.
 
 ## [0.5.0] - 2026-12-30 (Prepared — `feat/v0.5-safe-restore`)
 

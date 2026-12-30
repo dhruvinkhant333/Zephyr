@@ -1,4 +1,4 @@
-from leoworld_control_center.core.network import (
+from zephyr.core.network import (
     assess_remote_reachability,
     parse_firewalld_zones,
     parse_ss_listening,

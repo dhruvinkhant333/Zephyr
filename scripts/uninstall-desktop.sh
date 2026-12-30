@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-APP_ID="org.leoworld.ControlCenter"
+APP_ID="io.github.dhruvinkhant333.Zephyr"
+LEGACY_APP_ID="org.leoworld.ControlCenter"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 
 rm -f -- \
     "$DATA_HOME/applications/${APP_ID}.desktop" \
     "$DATA_HOME/icons/hicolor/scalable/apps/${APP_ID}.svg" \
-    "$DATA_HOME/metainfo/${APP_ID}.metainfo.xml"
+    "$DATA_HOME/metainfo/${APP_ID}.metainfo.xml" \
+    "$DATA_HOME/applications/${LEGACY_APP_ID}.desktop" \
+    "$DATA_HOME/icons/hicolor/scalable/apps/${LEGACY_APP_ID}.svg" \
+    "$DATA_HOME/metainfo/${LEGACY_APP_ID}.metainfo.xml"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true

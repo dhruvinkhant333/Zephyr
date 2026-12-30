@@ -3,8 +3,8 @@ from unittest.mock import Mock
 
 from PySide6.QtCore import QProcess
 
-from leoworld_control_center.core.systemd import SystemdClient
-from leoworld_control_center.ui.main_window import MainWindow
+from zephyr.core.systemd import SystemdClient
+from zephyr.ui.main_window import MainWindow
 
 
 class FakeProcess:

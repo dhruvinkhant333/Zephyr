@@ -1,6 +1,6 @@
 import pytest
 
-from leoworld_control_center.core.systemd import parse_properties
+from zephyr.core.systemd import parse_properties
 
 
 def test_parse_properties():
@@ -20,13 +20,13 @@ def test_parse_empty_properties():
 
 
 def test_parse_value_with_equals():
-    result = parse_properties("Description=Server = LeoWorld")
-    assert result["Description"] == "Server = LeoWorld"
+    result = parse_properties("Description=Server = MinecraftServer")
+    assert result["Description"] == "Server = MinecraftServer"
 
 
 def test_command_result_succeeded_requires_normal_exit_and_no_timeout():
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.process import CommandResult
+    from zephyr.core.process import CommandResult
 
     ok = CommandResult(
         program="systemctl",
@@ -66,7 +66,7 @@ def test_command_result_succeeded_requires_normal_exit_and_no_timeout():
 
 def test_failed_to_start_cleans_up_process(tmp_path, monkeypatch):
     from PySide6.QtCore import QCoreApplication, QEventLoop, QTimer
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     app = QCoreApplication.instance() or QCoreApplication([])
 
@@ -99,7 +99,7 @@ def test_failed_to_start_cleans_up_process(tmp_path, monkeypatch):
 
 
 def test_duplicate_server_operation_is_rejected():
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -109,7 +109,7 @@ def test_duplicate_server_operation_is_rejected():
 
 
 def test_invalid_server_operation_is_rejected():
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
 
@@ -128,7 +128,7 @@ def test_invalid_server_operation_is_rejected():
 def test_control_server_uses_expected_command(
     action, expected_target, expected_timeout, monkeypatch
 ):
-    from leoworld_control_center.core.systemd import (
+    from zephyr.core.systemd import (
         SERVER_UNIT,
         START_VERIFY_TIMEOUT_MS,
         STOP_VERIFY_TIMEOUT_MS,
@@ -166,7 +166,7 @@ def test_control_server_uses_expected_command(
 
 
 def test_finish_operation_clears_pending_state(monkeypatch):
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -190,7 +190,7 @@ def test_finish_operation_clears_pending_state(monkeypatch):
 
 
 def test_verification_timeout_reports_unverified_outcome(monkeypatch):
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -214,8 +214,8 @@ def test_verification_timeout_reports_unverified_outcome(monkeypatch):
 
 def test_command_success_starts_state_verification(monkeypatch):
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.process import CommandResult
-    from leoworld_control_center.core.systemd import (
+    from zephyr.core.process import CommandResult
+    from zephyr.core.systemd import (
         START_VERIFY_TIMEOUT_MS,
         SystemdClient,
     )
@@ -254,8 +254,8 @@ def test_command_success_starts_state_verification(monkeypatch):
 
 def test_command_failure_finishes_operation(monkeypatch):
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.process import CommandResult
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.process import CommandResult
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -283,7 +283,7 @@ def test_command_failure_finishes_operation(monkeypatch):
 
 
 def test_verify_target_state_completes_operation(monkeypatch):
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -301,7 +301,7 @@ def test_verify_target_state_completes_operation(monkeypatch):
 
 
 def test_verify_failed_state_reports_exit_status(monkeypatch):
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -325,7 +325,7 @@ def test_verify_failed_state_reports_exit_status(monkeypatch):
 
 
 def test_verify_transition_keeps_operation_pending():
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._active_operation = "start"
@@ -342,8 +342,8 @@ def test_verify_transition_keeps_operation_pending():
 
 
 def test_command_timeout_checks_actual_server_state(monkeypatch):
-    from leoworld_control_center.core.process import CommandResult
-    from leoworld_control_center.core.systemd import (
+    from zephyr.core.process import CommandResult
+    from zephyr.core.systemd import (
         TIMEOUT_RECOVERY_VERIFY_MS,
         SystemdClient,
     )
@@ -388,8 +388,8 @@ def test_command_timeout_checks_actual_server_state(monkeypatch):
 
 def test_concurrent_refresh_timeout_does_not_corrupt_control_command(monkeypatch):
     from PySide6.QtCore import QProcess
-    from leoworld_control_center.core.process import CommandResult
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.process import CommandResult
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     callbacks = []
@@ -426,7 +426,7 @@ def test_concurrent_refresh_timeout_does_not_corrupt_control_command(monkeypatch
 
 def test_systemd_cleanup_stops_timers_and_terminates_processes(monkeypatch):
     from unittest.mock import Mock
-    from leoworld_control_center.core.systemd import SystemdClient
+    from zephyr.core.systemd import SystemdClient
 
     client = SystemdClient()
     client._poll_timer.start()
@@ -442,8 +442,8 @@ def test_systemd_cleanup_stops_timers_and_terminates_processes(monkeypatch):
 
 
 def test_structured_operation_result_emitted_for_timeout(monkeypatch):
-    from leoworld_control_center.core.systemd import SystemdClient
-    from leoworld_control_center.models.server_status import OperationOutcome
+    from zephyr.core.systemd import SystemdClient
+    from zephyr.models.server_status import OperationOutcome
 
     client = SystemdClient()
     client._active_operation = "restart"
@@ -462,7 +462,7 @@ def test_structured_operation_result_emitted_for_timeout(monkeypatch):
 
 
 def test_refresh_backup_service_uses_allowlisted_unit(monkeypatch):
-    from leoworld_control_center.core.systemd import BACKUP_SERVICE, SystemdClient
+    from zephyr.core.systemd import BACKUP_SERVICE, SystemdClient
 
     client = SystemdClient()
     captured = []
@@ -482,7 +482,7 @@ def test_refresh_backup_service_uses_allowlisted_unit(monkeypatch):
 
 
 def test_server_status_model_from_properties():
-    from leoworld_control_center.models.server_status import ServerStatus
+    from zephyr.models.server_status import ServerStatus
 
     status = ServerStatus.from_properties(
         {

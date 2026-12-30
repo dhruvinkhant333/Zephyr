@@ -1,6 +1,6 @@
-# Contributing to LeoWorld Control Center
+# Contributing to Zephyr
 
-Thank you for your interest in contributing to **LeoWorld Control Center**.
+Thank you for your interest in contributing to **Zephyr**.
 
 ## Development Principles
 
