@@ -29,6 +29,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.5.0" date="2026-12-30">
+      <description>
+        <p>Zephyr v0.5.0: Non-destructive Safe 1-Click World Restore (atomic .pre-restore safety copy and automatic rollback on failure), Read-Only Crash Explainer &amp; strictly allowlisted live quick actions (save-all, whitelist reload, list), and lightweight localhost Idle Auto-Wake Proxy (whitelist_only default) with clean port handoff.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-30">
       <description>
         <p>Zephyr v0.4.1: Added safe, opt-out standalone backup snapshot retention pruning (default 7 snapshots, 0 = keep all) with symlink and protected-snapshot guards, synced public Zephyr repository URLs and Code of Conduct branding while preserving package/App-ID compatibility, and updated release metadata.</p>

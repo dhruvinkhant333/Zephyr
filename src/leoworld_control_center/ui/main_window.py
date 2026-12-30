@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from leoworld_control_center.core.backup import BackupService
+from leoworld_control_center.core.auto_wake import AutoWakeProxyService
+from leoworld_control_center.core.backup import BackupService, DEFAULT_BACKUP_ROOT
 from leoworld_control_center.core.backup_verify import (
     BackupVerificationService,
     read_path_available_bytes,
@@ -25,6 +26,7 @@ from leoworld_control_center.core.config_writer import (
     plan_whitelist_add,
     plan_whitelist_remove,
 )
+from leoworld_control_center.core.crash_explainer import analyze_server_crash
 from leoworld_control_center.core.crossplay import detect_geyser_crossplay
 from leoworld_control_center.core.host_resources import (
     classify_server_readiness,
@@ -49,8 +51,15 @@ from leoworld_control_center.core.server_config import (
     ServerConfigInfo,
     read_server_config,
 )
+from leoworld_control_center.core.safe_restore import (
+    SafeRestoreService,
+    validate_safe_restore_plan,
+)
 from leoworld_control_center.core.server_creator import ServerCreationService
-from leoworld_control_center.core.standalone_backup import StandaloneBackupService
+from leoworld_control_center.core.standalone_backup import (
+    StandaloneBackupService,
+    default_standalone_backup_root,
+)
 from leoworld_control_center.core.server_diagnostics import ServerDiagnosticsService
 from leoworld_control_center.core.session_automation import (
     BackupOnStopCoordinator,
@@ -85,6 +94,7 @@ from leoworld_control_center.models.performance import (
 )
 from leoworld_control_center.models.players import PlayerDataState, PlayerInventory
 from leoworld_control_center.models.profile import ServerProfile
+from leoworld_control_center.models.restore import SafeRestoreResult
 from leoworld_control_center.models.server_status import (
     OperationOutcome,
     OperationResult,
@@ -92,14 +102,18 @@ from leoworld_control_center.models.server_status import (
     ServerReadiness,
     ServerStatus,
 )
-from leoworld_control_center.models.session import KeepAwakeStatus
+from leoworld_control_center.models.session import AutoWakeStatus, KeepAwakeStatus
 from leoworld_control_center.models.settings import AppSettings
 from leoworld_control_center.models.tunnel import StandaloneBackupResult, TunnelStatus
 from leoworld_control_center.ui.components.addons_dialog import AddonsDialog
+from leoworld_control_center.ui.components.crash_dialog import CrashExplainerDialog
 from leoworld_control_center.ui.components.create_server_dialog import (
     CreateServerDialog,
 )
 from leoworld_control_center.ui.components.profile_dialog import ImportServerDialog
+from leoworld_control_center.ui.components.restore_confirm_dialog import (
+    SafeRestoreConfirmDialog,
+)
 from leoworld_control_center.ui.navigation import (
     NAV_ITEMS,
     SIMPLE_NAV_KEYS,
@@ -230,6 +244,13 @@ class MainWindow(QMainWindow):
             parent=self,
             retention_count=self._settings.standalone_backup_retention,
         )
+        self.safe_restore_service = SafeRestoreService(parent=self)
+        self.auto_wake_service = AutoWakeProxyService(
+            parent=self,
+            server_dir=self._server_dir,
+            whitelist_only=self._settings.auto_wake_whitelist_only,
+            cooldown_seconds=self._settings.auto_wake_cooldown_seconds,
+        )
 
         self._auto_start = auto_start
         self._operation_busy = False
@@ -248,6 +269,7 @@ class MainWindow(QMainWindow):
         self._current_page_key: str = "overview"
         self._last_backup_service: BackupServiceStatus | None = None
         self._last_backup_inventory: BackupInventory | None = None
+        self._last_backup_verifications: dict[str, BackupVerificationResult] = {}
         self._backup_available_bytes: int | None = None
         self._storage_available_bytes: int | None = None
         self._last_storage_available: int | None = None
@@ -354,6 +376,13 @@ class MainWindow(QMainWindow):
         self.standalone_backup_service.backup_finished.connect(
             self._on_standalone_backup_finished
         )
+        self.safe_restore_service.restore_finished.connect(
+            self._on_safe_restore_finished
+        )
+        self.auto_wake_service.status_changed.connect(
+            self._on_auto_wake_status_changed
+        )
+        self.auto_wake_service.wake_requested.connect(self._on_auto_wake_requested)
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -421,6 +450,10 @@ class MainWindow(QMainWindow):
         self.overview_page.addons_requested.connect(self._on_addons_requested)
         self.overview_page.start_tunnel_requested.connect(self._on_start_tunnel_requested)
         self.overview_page.stop_tunnel_requested.connect(self._on_stop_tunnel_requested)
+        self.overview_page.diagnose_issue_requested.connect(
+            self._on_diagnose_issue_requested
+        )
+        self.overview_page.save_world_requested.connect(self._on_save_world_requested)
 
         self.server_page.refresh_requested.connect(self._refresh_server_and_config)
         self.server_page.control_requested.connect(self.control)
@@ -432,6 +465,16 @@ class MainWindow(QMainWindow):
 
         self.console_page.reload_requested.connect(self._reload_console)
         self.console_page.follow_toggled.connect(self._toggle_console_follow)
+        self.console_page.save_world_requested.connect(self._on_save_world_requested)
+        self.console_page.reload_whitelist_requested.connect(
+            self._on_reload_whitelist_requested
+        )
+        self.console_page.list_players_requested.connect(
+            self._on_list_players_requested
+        )
+        self.console_page.diagnose_issue_requested.connect(
+            self._on_diagnose_issue_requested
+        )
 
         self.players_page.refresh_requested.connect(self._refresh_players)
         self.players_page.whitelist_add_requested.connect(self._on_whitelist_add)
@@ -439,7 +482,9 @@ class MainWindow(QMainWindow):
         self.backups_page.refresh_requested.connect(self._refresh_backups)
         self.backups_page.verify_requested.connect(self._verify_backups)
         self.backups_page.backup_now_requested.connect(self._on_backup_now_requested)
+        self.backups_page.restore_requested.connect(self._on_restore_requested)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
+        self.restore_page.restore_requested.connect(self._on_restore_requested)
         self.storage_page.refresh_requested.connect(self.storage_service.refresh)
         self.network_page.refresh_requested.connect(self.network_service.refresh)
 
@@ -510,6 +555,14 @@ class MainWindow(QMainWindow):
         self._save_settings(updated)
 
     def _on_create_profile_requested(self) -> None:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                "A safe world restore is currently in progress.\n\n"
+                "Wait for the restore to finish before creating a new server.",
+            )
+            return
         if self.managed_runner.is_running:
             QMessageBox.warning(
                 self,
@@ -556,6 +609,12 @@ class MainWindow(QMainWindow):
                 self.show_error("Unable to save profiles.json.")
 
     def _on_runtime_profile_updated(self, updated: ServerProfile) -> None:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            self.settings_page.show_saved_feedback(
+                "Wait for the active safe restore to finish before changing runtime settings.",
+                "warning",
+            )
+            return
         if self.managed_runner.is_running:
             self.settings_page.show_saved_feedback(
                 "Stop the running managed server before changing runtime settings.",
@@ -577,6 +636,17 @@ class MainWindow(QMainWindow):
 
     def _on_profile_selected(self, profile_id: str) -> None:
         if profile_id == self._active_profile.profile_id:
+            return
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            QMessageBox.warning(
+                self,
+                "Zephyr",
+                "A safe world restore is currently in progress.\n\n"
+                "Wait for the restore to finish before switching profiles.",
+            )
+            self.sidebar.set_profiles(
+                self.profile_manager.profiles, self._active_profile.profile_id
+            )
             return
         if self.managed_runner.is_running:
             QMessageBox.warning(
@@ -616,6 +686,8 @@ class MainWindow(QMainWindow):
         self.keep_awake_guard.sync_state(enabled=False, session_active=False)
         self.empty_tracker.reset()
         self.backup_on_stop.cancel()
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
 
         self.systemd.set_units(
             server_unit=managed_unit,
@@ -639,6 +711,7 @@ class MainWindow(QMainWindow):
         self._remote_access = None
         self._last_backup_service = None
         self._last_backup_inventory = None
+        self._last_backup_verifications = {}
         self._backup_available_bytes = None
         self._storage_available_bytes = None
         self._last_storage_available = None
@@ -722,6 +795,79 @@ class MainWindow(QMainWindow):
         if hasattr(self, "overview_page"):
             self.overview_page.update_keep_awake(status)
 
+    def _on_auto_wake_status_changed(self, status: AutoWakeStatus) -> None:
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_auto_wake_status(status)
+
+    def _sync_auto_wake(self) -> None:
+        if not hasattr(self, "auto_wake_service"):
+            return
+        max_players = (
+            int(self._server_config.max_players)
+            if self._server_config.max_players.isdigit()
+            else 8
+        )
+        self.auto_wake_service.configure(
+            enabled=self._settings.auto_wake_enabled,
+            server_dir=self._server_dir,
+            whitelist_only=self._settings.auto_wake_whitelist_only,
+            cooldown_seconds=self._settings.auto_wake_cooldown_seconds,
+            max_players=max_players,
+        )
+        state = (
+            self._last_server_status.active_state
+            if self._last_server_status is not None
+            else ""
+        )
+        restore_running = (
+            hasattr(self, "safe_restore_service")
+            and self.safe_restore_service.is_running
+        )
+        port = self._active_profile.port
+        port_busy_externally = (
+            not self.auto_wake_service.is_listening
+            and self._network_status is not None
+            and self._network_status.server_listening is True
+        )
+        should_listen = (
+            self._settings.auto_wake_enabled
+            and state == "inactive"
+            and not self._operation_busy
+            and not restore_running
+            and not port_busy_externally
+            and 1 <= port <= 65535
+        )
+        if should_listen:
+            self.auto_wake_service.start_listening(port)
+        else:
+            self.auto_wake_service.stop_listening()
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_auto_wake_status(self.auto_wake_service.status)
+
+    def _on_auto_wake_requested(self, username: str) -> None:
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            self.statusBar().showMessage(
+                f"Auto-Wake request from {username} ignored while restore is running."
+            )
+            return
+        if self._server_active is True or self._operation_busy:
+            return
+        msg = f"Auto-Wake triggered by {username} — starting server..."
+        self.statusBar().showMessage(msg)
+        self.overview_page.set_operation_feedback(msg, "info")
+        if hasattr(self, "notification_service"):
+            self.notification_service.mark_intentional_server_action("start")
+        if hasattr(self, "backup_on_stop"):
+            self.backup_on_stop.cancel()
+        runner = (
+            self.managed_runner
+            if self._active_profile.is_process_managed
+            else self.systemd
+        )
+        runner.control_server("start")
+
     def _on_backup_triggered(self, success: bool, message: str) -> None:
         if success:
             self.statusBar().showMessage(message)
@@ -771,6 +917,72 @@ class MainWindow(QMainWindow):
     def _on_stop_tunnel_requested(self) -> None:
         self.tunnel_service.stop_tunnel()
 
+    def _on_diagnose_issue_requested(self) -> None:
+        analysis = analyze_server_crash(self._server_dir)
+        dlg = CrashExplainerDialog(
+            analysis,
+            advanced_mode=(self._settings.ui_mode == "advanced"),
+            parent=self,
+        )
+        dlg.exec()
+
+    def _on_save_world_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_save_all()
+        ):
+            self.statusBar().showMessage("Sent save-all to managed server.")
+            self.overview_page.set_operation_feedback(
+                "World save command sent (`save-all`). Check Live Console for confirmation.",
+                "success",
+            )
+        else:
+            self.statusBar().showMessage(
+                "Save World is only available while a managed server is running."
+            )
+
+    def _on_reload_whitelist_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_whitelist_reload()
+        ):
+            self.statusBar().showMessage("Sent whitelist reload to managed server.")
+        else:
+            self.statusBar().showMessage(
+                "Reload Whitelist is only available while a managed server is running."
+            )
+
+    def _on_list_players_requested(self) -> None:
+        if (
+            self._active_profile.is_process_managed
+            and self.managed_runner.send_list_players()
+        ):
+            self.statusBar().showMessage(
+                "Sent player list command (`list`) — check Live Console for output."
+            )
+        else:
+            self.statusBar().showMessage(
+                "List Players is only available while a managed server is running."
+            )
+
+    def _update_live_quick_actions(self) -> None:
+        is_managed = (
+            hasattr(self, "_active_profile")
+            and self._active_profile.is_process_managed
+        )
+        running = (
+            is_managed
+            and hasattr(self, "managed_runner")
+            and self.managed_runner.is_running
+            and self._server_active is True
+        )
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_managed_quick_actions(
+                is_managed=is_managed, running=running
+            )
+        if hasattr(self, "console_page"):
+            self.console_page.set_server_active(running)
+
     def _on_standalone_backup_finished(self, result: StandaloneBackupResult) -> None:
         if result.success:
             self.statusBar().showMessage(result.message)
@@ -782,6 +994,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(result.message)
 
     def _can_backup_now(self) -> tuple[bool, str]:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            return False, "Wait for the current safe restore to finish."
         if self._server_active is True:
             return False, "Stop the server before creating a backup snapshot."
         if self._network_status is not None and self._network_status.server_listening is True:
@@ -794,10 +1008,150 @@ class MainWindow(QMainWindow):
             return False, "A backup snapshot is currently running."
         return True, "Create a non-destructive reflink copy of this server folder."
 
+    def _effective_backup_root(self) -> Path:
+        inv = self._last_backup_inventory
+        if inv is not None and inv.backup_root.strip():
+            return Path(inv.backup_root.strip())
+        if self._active_profile.backup_dir.strip():
+            return Path(self._active_profile.backup_dir.strip())
+        if self._active_profile.is_process_managed:
+            return default_standalone_backup_root(self._active_profile)
+        return DEFAULT_BACKUP_ROOT
+
+    def _can_restore_now(self) -> tuple[bool, str]:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            return False, "A safe restore is currently in progress."
+        if self._operation_busy:
+            return False, "Wait for the current server operation to finish."
+        if self._server_active is True:
+            return False, "Stop the server before restoring a snapshot."
+        if self._server_active is None:
+            return False, "Waiting for server status before enabling restore."
+        if self._network_status is None or self._network_status.server_listening is None:
+            return False, f"Checking whether port {self._active_profile.port} is free."
+        if self._network_status.server_listening is True:
+            return False, f"Port {self._active_profile.port} is still listening."
+        return (
+            True,
+            "Restore the selected snapshot safely (your current world is saved as a safety copy first).",
+        )
+
+    def _update_restore_controls(self) -> None:
+        restore_running = (
+            hasattr(self, "safe_restore_service")
+            and self.safe_restore_service.is_running
+        )
+        if hasattr(self, "backups_page"):
+            allowed, reason = self._can_restore_now()
+            self.backups_page.set_restore_allowed(allowed, reason)
+        if hasattr(self, "restore_page"):
+            self.restore_page.set_restore_in_progress(restore_running)
+
+    def _on_restore_requested(self, snapshot_path: str) -> None:
+        allowed, reason = self._can_restore_now()
+        if not allowed:
+            self.show_error(reason)
+            return
+
+        backup_root = self._effective_backup_root()
+        port_listening = (
+            self._network_status.server_listening
+            if self._network_status is not None
+            else None
+        )
+
+        entry_name = Path(snapshot_path).name
+        entry_size: int | None = None
+        if self._last_backup_inventory is not None:
+            for item in self._last_backup_inventory.entries:
+                if item.path == snapshot_path:
+                    entry_name = item.name
+                    entry_size = item.size_bytes
+                    break
+
+        ver = self._last_backup_verifications.get(snapshot_path)
+        ver_summary = ver.summary if ver is not None else ""
+
+        plan, err = validate_safe_restore_plan(
+            snapshot_path=snapshot_path,
+            target_dir=self._server_dir,
+            backup_root=backup_root,
+            is_running=(self._server_active is True),
+            port_listening=port_listening,
+            estimated_bytes=entry_size,
+        )
+        if plan is None:
+            self.show_error(err)
+            return
+
+        dlg = SafeRestoreConfirmDialog(
+            plan,
+            snapshot_name=entry_name,
+            verification_summary=ver_summary,
+            advanced_mode=(self._settings.ui_mode == "advanced"),
+            parent=self,
+        )
+        if dlg.exec() != dlg.DialogCode.Accepted:
+            return
+
+        stamp = ""
+        marker = ".pre-restore-"
+        safety_name = Path(plan.safety_backup_path).name
+        if marker in safety_name:
+            stamp = safety_name.rsplit(marker, 1)[-1]
+
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+
+        started = self.safe_restore_service.start_restore(
+            snapshot_path=plan.snapshot_path,
+            target_dir=plan.target_dir,
+            backup_root=backup_root,
+            is_running=(self._server_active is True),
+            port_listening=port_listening,
+            timestamp=stamp or None,
+            estimated_bytes=plan.estimated_bytes,
+        )
+        if not started:
+            self.show_error("Unable to start restore because another restore is already running.")
+            return
+
+        self._update_control_buttons()
+        self._update_backup_now_button()
+        self.statusBar().showMessage("Restoring snapshot safely — please wait...")
+        self.overview_page.set_operation_feedback(
+            "Restoring snapshot safely — saving current world as a safety copy first...",
+            "info",
+        )
+
+    def _on_safe_restore_finished(self, result: SafeRestoreResult) -> None:
+        self._update_control_buttons()
+        self._update_backup_now_button()
+        self._sync_auto_wake()
+        self.refresh_server_config()
+        if self._auto_start:
+            self._refresh_players()
+            self._refresh_heavy_scans()
+
+        if result.success:
+            self.statusBar().showMessage(result.message)
+            self.overview_page.set_operation_feedback(result.message, "success")
+            snap_name = Path(result.restored_from).name or result.restored_from
+            QMessageBox.information(
+                self,
+                "Restore Complete",
+                f"Restored snapshot: {snap_name}\n\n"
+                f"Your previous world was preserved intact at:\n{result.safety_backup_path}",
+            )
+        else:
+            self.overview_page.set_operation_feedback(result.message, "danger")
+            self.show_error(result.message)
+
     def _update_backup_now_button(self) -> None:
         if hasattr(self, "backups_page"):
             enabled, reason = self._can_backup_now()
             self.backups_page.set_backup_now_enabled(enabled, reason)
+        self._update_restore_controls()
 
     def _on_backup_now_requested(self) -> None:
         allowed, reason = self._can_backup_now()
@@ -1117,6 +1471,7 @@ class MainWindow(QMainWindow):
         self._server_active = status.is_active
         self._update_control_buttons()
         self._sync_keep_awake()
+        self._sync_auto_wake()
         if status.is_active and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
         else:
@@ -1264,6 +1619,7 @@ class MainWindow(QMainWindow):
     def update_backup_verifications(
         self, verifications: dict[str, BackupVerificationResult]
     ) -> None:
+        self._last_backup_verifications = dict(verifications)
         self.backups_page.update_verifications(verifications)
         self.restore_page.update_verifications(verifications)
 
@@ -1303,6 +1659,7 @@ class MainWindow(QMainWindow):
             self._on_tunnel_status_changed(self.tunnel_service.status)
         self._update_backup_now_button()
         self._maybe_trigger_backup_on_stop()
+        self._sync_auto_wake()
         if hasattr(self, "notification_service"):
             self.notification_service.evaluate_remote_access(assessment)
 
@@ -1455,6 +1812,12 @@ class MainWindow(QMainWindow):
             self.show_error(result.message)
 
     def control(self, action: str) -> None:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            self.show_error(
+                "A safe world restore is currently in progress. "
+                "Wait for it to finish before controlling the server."
+            )
+            return
         is_managed = self._active_profile.is_process_managed
         target_name = self._active_profile.name if is_managed else "LeoWorld"
         start_message = (
@@ -1515,6 +1878,9 @@ class MainWindow(QMainWindow):
         elif action in {"start", "restart"} and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
 
+        if action in {"start", "restart"} and hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.stop_listening()
+
         runner = self.managed_runner if is_managed else self.systemd
         if not runner.control_server(action):
             if hasattr(self, "notification_service"):
@@ -1527,18 +1893,26 @@ class MainWindow(QMainWindow):
             self._active_profile.is_systemd_managed
             or self._active_profile.is_process_managed
         )
-        enabled = (not self._operation_busy) and profile_ready
+        restore_running = (
+            hasattr(self, "safe_restore_service")
+            and self.safe_restore_service.is_running
+        )
+        enabled = (not self._operation_busy) and (not restore_running) and profile_ready
         active = self._server_active is True
 
         can_start = enabled and not active
         can_stop = enabled and active
         self.overview_page.set_controls_enabled(can_start, can_stop)
         self.server_page.set_controls_enabled(can_start, can_stop)
+        self._update_live_quick_actions()
 
     def update_operation_state(self, state: str, message: str) -> None:
         if state in {"requesting", "verifying"}:
             self._operation_busy = True
+            if hasattr(self, "auto_wake_service"):
+                self.auto_wake_service.stop_listening()
             self._update_control_buttons()
+            self._update_restore_controls()
             self.overview_page.set_operation_feedback(message, "info")
             self.server_page.set_operation_feedback(message, "info")
             self.statusBar().showMessage(message)
@@ -1547,6 +1921,8 @@ class MainWindow(QMainWindow):
             if hasattr(self, "notification_service"):
                 self.notification_service.set_intentional_operation_pending(False)
             self._update_control_buttons()
+            self._update_restore_controls()
+            self._sync_auto_wake()
             self.statusBar().showMessage(message)
         elif state == "rejected":
             self.statusBar().showMessage(message)
@@ -1647,6 +2023,7 @@ class MainWindow(QMainWindow):
                 settings.standalone_backup_retention
             )
         self._sync_keep_awake()
+        self._sync_auto_wake()
         self._evaluate_empty_server()
         if hasattr(self, "refresh_timer"):
             self.refresh_timer.setInterval(self._desired_refresh_interval_ms())
@@ -1715,6 +2092,11 @@ class MainWindow(QMainWindow):
             "has_running_tasks",
             False,
         )
+        restore_busy = getattr(
+            getattr(self, "safe_restore_service", None),
+            "has_running_tasks",
+            False,
+        )
 
         managed_running = (
             hasattr(self, "managed_runner") and self.managed_runner.is_running
@@ -1741,6 +2123,7 @@ class MainWindow(QMainWindow):
             or network_busy
             or player_busy
             or verifier_busy
+            or restore_busy
         ):
             self.statusBar().showMessage(
                 "Please wait for background tasks to finish before closing."
@@ -1781,6 +2164,10 @@ class MainWindow(QMainWindow):
             self.tunnel_service.cleanup()
         if hasattr(self, "standalone_backup_service"):
             self.standalone_backup_service.cleanup()
+        if hasattr(self, "safe_restore_service"):
+            self.safe_restore_service.cleanup()
+        if hasattr(self, "auto_wake_service"):
+            self.auto_wake_service.cleanup()
         if hasattr(self, "notification_service"):
             self.notification_service.cleanup()
         event.accept()

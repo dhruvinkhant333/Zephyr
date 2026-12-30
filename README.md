@@ -2,7 +2,7 @@
 
 **Local-first Minecraft Host+Play Hub for Linux (Fedora / KDE Plasma)** — built with Python, PySide6 (Qt 6), zero ads, zero cloud lock-in, and zero third-party runtime pip dependencies beyond PySide6.
 
-> **Version:** `v0.4.0` (prepared on `feat/v0.4-universal-zephyr`, `245` passing headless pytest tests; pending owner review, tag, and publication).
+> **Version:** `v0.5.0` (prepared on `feat/v0.5-safe-restore`; pending owner review, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 LeoWorld).
 > **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
@@ -18,7 +18,11 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ---
 
-## Key Features (`v0.4.0`)
+## Key Features (`v0.5.0`)
+
+- **Non-Destructive Safe 1-Click World Restore:** Hard preflight checks (stopped server, free port, symlink/containment guards, MC 26.x + classic snapshot verification, disk headroom), atomic `.pre-restore-<timestamp>` safety copy before copying with allowlisted `cp -a --reflink=auto -T --`, automatic rollback on failure, and dual-mode UI (Simple Mode **Restore Selected...** and Advanced Mode **Run Safe Restore...** alongside manual CLI recovery steps).
+- **Read-Only Crash Explainer & Allowlisted Live Quick Actions:** Bounded (`256 KiB`), symlink-safe, redacted diagnosis of `logs/latest.log` and the newest `crash-reports/*.txt` for Java mismatch, port-in-use, OOM, EULA, mod/plugin dependency, and world lock/corruption errors, plus parameterless allowlisted live stdin actions (`save-all`, `whitelist reload`, `list`) for running managed servers.
+- **Lightweight Idle Auto-Wake Proxy (`lazymc` Pattern):** Opt-in localhost-only (`127.0.0.1`) sleeping-server responder (`whitelist_only` default, cooldown `10..300 s`, bounded buffers/connections/idle timeout) that shows a sleeping MOTD and immediately releases the port before waking the server when an allowed friend joins.
 
 - **Create or Import Any Local Server:** 1-screen **Create New Server** wizard supporting **Paper** (Fill v3 API), **Fabric** (Meta v2 API), and **Vanilla** (Mojang Piston Meta v2, SHA-1 verified), plus an **Import Existing Server** wizard that detects loader, port, world layout, and JARs safely.
 - **Optional Auto-Adoptium Java Runtime:** Automatically detects local Java runtimes, maps Minecraft version → required Java major (`26.1+ → 25`, `1.20.5–1.21.x → 21`, `1.18–1.20.4 → 17`, `1.17 → 16`, `≤1.16.5 → 8`), and optionally downloads a SHA-256 verified **Adoptium Temurin Linux JRE** (`~/.local/share/zephyr/runtimes/`).
@@ -96,9 +100,9 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 ## Known Limitations & Compatibility
 
 - **Linux & PySide6 Required:** Windows and macOS are **not** supported or tested.
-- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v0.4.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v0.5+`).
+- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v0.5.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v0.6+`).
 - **Live `playitd` IPC Variance:** `parse_playit_ipc_line()` defensively parses common JSON event shapes and was verified offline against a synthetic mock agent; real-world `playitd` IPC output formats may vary by agent release.
-- **Automated World Restore Intentionally Disabled:** Restore provides structural snapshot verification, a preflight readiness checklist, and copyable manual CLI recovery steps rather than mutating live worlds automatically.
+- **Safe Non-Destructive World Restore:** Safe 1-click restore is implemented while preserving the previous directory at `.pre-restore-<timestamp>` and automatically rolling back on copy failure; manual CLI recovery steps remain available in Advanced Mode.
 - **Offline-Mode Identity:** When `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer and differing casing yields distinct offline UUIDv3 entries.
 
 ---

@@ -20,6 +20,10 @@ class ConsolePage(BasePage):
 
     reload_requested = Signal()
     follow_toggled = Signal(bool)
+    save_world_requested = Signal()
+    reload_whitelist_requested = Signal()
+    list_players_requested = Signal()
+    diagnose_issue_requested = Signal()
 
     def __init__(self, max_lines: int = 500, parent=None):
         super().__init__(
@@ -34,6 +38,8 @@ class ConsolePage(BasePage):
         self._paused = False
         self._following = False
         self._search_text = ""
+        self._managed_mode = False
+        self._server_active = False
 
         self.stream_badge = StatusBadge("Stopped", "neutral")
         self.header.add_action(self.stream_badge)
@@ -108,6 +114,50 @@ class ConsolePage(BasePage):
 
         viewer_card.body_layout.addLayout(toolbar)
 
+        quick_bar = QHBoxLayout()
+        quick_bar.setSpacing(8)
+        quick_label = QLabel("Quick Actions:")
+        quick_label.setObjectName("muted")
+        quick_bar.addWidget(quick_label)
+
+        self.save_world_button = QPushButton("Save World")
+        self.save_world_button.setEnabled(False)
+        self.save_world_button.setAccessibleName("Save world via console")
+        self.save_world_button.setAccessibleDescription(
+            "Send allowlisted save-all command to a running managed server."
+        )
+        self.save_world_button.clicked.connect(self.save_world_requested.emit)
+
+        self.reload_whitelist_button = QPushButton("Reload Whitelist")
+        self.reload_whitelist_button.setEnabled(False)
+        self.reload_whitelist_button.setAccessibleName("Reload whitelist via console")
+        self.reload_whitelist_button.setAccessibleDescription(
+            "Send allowlisted whitelist reload command to a running managed server."
+        )
+        self.reload_whitelist_button.clicked.connect(self.reload_whitelist_requested.emit)
+
+        self.list_players_button = QPushButton("List Players")
+        self.list_players_button.setEnabled(False)
+        self.list_players_button.setAccessibleName("List online players via console")
+        self.list_players_button.setAccessibleDescription(
+            "Send allowlisted list command to a running managed server."
+        )
+        self.list_players_button.clicked.connect(self.list_players_requested.emit)
+
+        self.diagnose_issue_button = QPushButton("Diagnose Issue")
+        self.diagnose_issue_button.setAccessibleName("Diagnose server issue")
+        self.diagnose_issue_button.setAccessibleDescription(
+            "Inspect logs/latest.log and the newest crash report read-only for common errors."
+        )
+        self.diagnose_issue_button.clicked.connect(self.diagnose_issue_requested.emit)
+
+        quick_bar.addWidget(self.save_world_button)
+        quick_bar.addWidget(self.reload_whitelist_button)
+        quick_bar.addWidget(self.list_players_button)
+        quick_bar.addWidget(self.diagnose_issue_button)
+        quick_bar.addStretch()
+        viewer_card.body_layout.addLayout(quick_bar)
+
         self.log_output = QPlainTextEdit()
         self.log_output.setObjectName("logViewer")
         self.log_output.setAccessibleName("Server journal log output")
@@ -140,6 +190,7 @@ class ConsolePage(BasePage):
 
     def set_source_mode(self, managed: bool, label: str = "") -> None:
         """Switch viewer labels between read-only systemd journal and managed process stdout/stderr."""
+        self._managed_mode = bool(managed)
         if managed:
             name = label or "managed server"
             self.header.subtitle_label.setText(
@@ -148,7 +199,7 @@ class ConsolePage(BasePage):
             self.viewer_card.set_heading("MANAGED PROCESS OUTPUT")
             self.notice_banner.set_message(
                 "Managed Process Output: auth commands and tokens are automatically redacted. "
-                "Arbitrary console commands are disabled; whitelists reload live automatically.",
+                "Arbitrary console commands are disabled; use the allowlisted Quick Actions above when running.",
                 "info",
             )
             self.follow_button.setEnabled(False)
@@ -166,6 +217,31 @@ class ConsolePage(BasePage):
             )
             self.follow_button.setEnabled(True)
             self.follow_button.setText("Stop Follow" if self._following else "Follow Live")
+        self._update_quick_action_buttons()
+
+    def set_server_active(self, active: bool) -> None:
+        self._server_active = bool(active)
+        self._update_quick_action_buttons()
+
+    def _update_quick_action_buttons(self) -> None:
+        can_send = self._managed_mode and self._server_active
+        for btn in (
+            self.save_world_button,
+            self.reload_whitelist_button,
+            self.list_players_button,
+        ):
+            btn.setEnabled(can_send)
+            btn.setToolTip(
+                "Send allowlisted command to the running managed server."
+                if can_send
+                else (
+                    "Only available while a managed_process server is running."
+                    if not self._managed_mode
+                    else "Start the managed server to enable live quick actions."
+                )
+            )
+        # Diagnose Issue always works read-only on both profile modes.
+        self.diagnose_issue_button.setEnabled(True)
 
     def apply_preferences(self, max_lines: int, wrap_lines: bool) -> None:
         self._max_lines = max(50, max_lines)

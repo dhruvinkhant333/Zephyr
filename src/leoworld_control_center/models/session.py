@@ -41,3 +41,14 @@ class CrossplayStatus:
     java_port: int = 25565
     bedrock_udp_port: int = 19132
     note: str = ""
+
+
+@dataclass(frozen=True)
+class AutoWakeStatus:
+    """Status snapshot for the lightweight localhost idle auto-wake proxy."""
+
+    enabled: bool = False
+    listening: bool = False
+    port: int | None = None
+    last_woken_by: str = ""
+    detail: str = ""

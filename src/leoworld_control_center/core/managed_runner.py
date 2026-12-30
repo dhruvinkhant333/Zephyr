@@ -382,12 +382,26 @@ class ManagedServerRunner(QObject):
             self._stop_stage = "kill"
             self._process.kill()
 
-    def send_whitelist_reload(self) -> bool:
-        """Strictly allowlisted stdin command: writes literal 'whitelist reload\\n' only."""
+    def _send_allowlisted_stdin(self, command: bytes) -> bool:
+        """Write only one of the hardcoded parameterless stdin commands when active."""
+        if command not in {b"whitelist reload\n", b"save-all\n", b"list\n"}:
+            return False
         if not self.is_running or self._process is None or self._active_state != "active":
             return False
-        written = self._process.write(b"whitelist reload\n")
+        written = self._process.write(command)
         return written > 0
+
+    def send_whitelist_reload(self) -> bool:
+        """Strictly allowlisted stdin command: writes literal 'whitelist reload\\n' only."""
+        return self._send_allowlisted_stdin(b"whitelist reload\n")
+
+    def send_save_all(self) -> bool:
+        """Strictly allowlisted stdin command: writes literal 'save-all\\n' only."""
+        return self._send_allowlisted_stdin(b"save-all\n")
+
+    def send_list_players(self) -> bool:
+        """Strictly allowlisted stdin command: writes literal 'list\\n' only."""
+        return self._send_allowlisted_stdin(b"list\n")
 
     def _ingest_chunk(self, raw_bytes: bytes, *, is_stderr: bool) -> None:
         text = raw_bytes.decode("utf-8", errors="replace")

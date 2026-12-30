@@ -12,6 +12,7 @@ from leoworld_control_center.models.config_edits import (
     ConfigWriteResult,
     SafeServerTuning,
 )
+from leoworld_control_center.models.crash import CrashAnalysis
 from leoworld_control_center.models.diagnostics import (
     NetworkStatus,
     StorageStatus,
@@ -35,6 +36,7 @@ from leoworld_control_center.models.provisioning import (
     ServerEngine,
 )
 from leoworld_control_center.models.runtime import JavaRuntimeInfo, JvmPreset
+from leoworld_control_center.models.restore import SafeRestorePlan, SafeRestoreResult
 from leoworld_control_center.models.tunnel import (
     StandaloneBackupResult,
     TunnelState,
@@ -48,6 +50,7 @@ from leoworld_control_center.models.server_status import (
     ServerStatus,
 )
 from leoworld_control_center.models.session import (
+    AutoWakeStatus,
     CrossplayStatus,
     EmptyServerCountdown,
     KeepAwakeState,
@@ -57,6 +60,7 @@ from leoworld_control_center.models.settings import AppSettings
 
 __all__ = [
     "AppSettings",
+    "AutoWakeStatus",
     "BackupEntry",
     "BackupHealthSummary",
     "BackupInventory",
@@ -66,6 +70,7 @@ __all__ = [
     "ConfigDiffLine",
     "ConfigWritePlan",
     "ConfigWriteResult",
+    "CrashAnalysis",
     "CrossplayStatus",
     "EmptyServerCountdown",
     "HostMemoryStatus",
@@ -75,6 +80,8 @@ __all__ = [
     "NetworkStatus",
     "OperationOutcome",
     "OperationResult",
+    "SafeRestorePlan",
+    "SafeRestoreResult",
     "SafeServerTuning",
     "AddonCategory",
     "CreateServerRequest",

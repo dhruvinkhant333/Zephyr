@@ -51,6 +51,7 @@ from leoworld_control_center.models.server_status import (
     format_duration_seconds,
 )
 from leoworld_control_center.models.session import (
+    AutoWakeStatus,
     CrossplayStatus,
     EmptyServerCountdown,
     KeepAwakeState,
@@ -94,6 +95,8 @@ class OverviewPage(BasePage):
     addons_requested = Signal()
     start_tunnel_requested = Signal()
     stop_tunnel_requested = Signal()
+    diagnose_issue_requested = Signal()
+    save_world_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(
@@ -115,6 +118,7 @@ class OverviewPage(BasePage):
         self._tunnel_block_reason = ""
         self._active_invite_dialog: InviteFriendsDialog | None = None
         self._advanced_mode = False
+        self._last_readiness = ServerReadiness.UNKNOWN
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh dashboard")
@@ -222,6 +226,11 @@ class OverviewPage(BasePage):
         self.auto_stop_badge.setAccessibleDescription(
             "Shows remaining countdown before stopping an SLP-verified empty server."
         )
+        self.auto_wake_badge = StatusBadge("Auto-Wake: Off", "neutral")
+        self.auto_wake_badge.setAccessibleName("Auto-Wake listener status")
+        self.auto_wake_badge.setAccessibleDescription(
+            "Shows whether the lightweight localhost auto-wake proxy is ready while the server is stopped."
+        )
         self.backup_on_stop_check = QCheckBox("Backup on Stop")
         self.backup_on_stop_check.setAccessibleName("Backup on stop toggle")
         self.backup_on_stop_check.setAccessibleDescription(
@@ -231,6 +240,7 @@ class OverviewPage(BasePage):
 
         auto_row.addWidget(self.keep_awake_badge)
         auto_row.addWidget(self.auto_stop_badge)
+        auto_row.addWidget(self.auto_wake_badge)
         auto_row.addWidget(self.backup_on_stop_check)
         auto_row.addStretch()
         self.server_card.body_layout.addLayout(auto_row)
@@ -286,6 +296,23 @@ class OverviewPage(BasePage):
             "Prompt for confirmation and restart the managed Minecraft server service."
         )
 
+        self.save_world_button = QPushButton("Save World")
+        self.save_world_button.setEnabled(False)
+        self.save_world_button.setVisible(False)
+        self.save_world_button.setAccessibleName("Save world now")
+        self.save_world_button.setAccessibleDescription(
+            "Send allowlisted save-all command to the running managed Minecraft server."
+        )
+        self.save_world_button.clicked.connect(self.save_world_requested.emit)
+
+        self.diagnose_button = QPushButton("Diagnose Issue")
+        self.diagnose_button.setVisible(False)
+        self.diagnose_button.setAccessibleName("Diagnose server issue")
+        self.diagnose_button.setAccessibleDescription(
+            "Inspect logs/latest.log and the newest crash report read-only for common errors."
+        )
+        self.diagnose_button.clicked.connect(self.diagnose_issue_requested.emit)
+
         self.start_button.clicked.connect(lambda: self.control_requested.emit("start"))
         self.stop_button.clicked.connect(lambda: self.control_requested.emit("stop"))
         self.restart_button.clicked.connect(lambda: self.control_requested.emit("restart"))
@@ -293,6 +320,8 @@ class OverviewPage(BasePage):
         controls.addWidget(self.start_button)
         controls.addWidget(self.stop_button)
         controls.addWidget(self.restart_button)
+        controls.addWidget(self.save_world_button)
+        controls.addWidget(self.diagnose_button)
         controls.addStretch()
         self.server_card.body_layout.addLayout(controls)
         self.page_layout.addWidget(self.server_card)
@@ -449,6 +478,23 @@ class OverviewPage(BasePage):
             )
         else:
             self.auth_banner.hide()
+        self._sync_diagnose_button()
+
+    def _sync_diagnose_button(self) -> None:
+        if not hasattr(self, "diagnose_button"):
+            return
+        is_failed = self._last_readiness == ServerReadiness.FAILED
+        self.diagnose_button.setVisible(is_failed or self._advanced_mode)
+        self.diagnose_button.setProperty("variant", "danger" if is_failed else "")
+        style = self.diagnose_button.style()
+        if style is not None:
+            style.unpolish(self.diagnose_button)
+            style.polish(self.diagnose_button)
+
+    def set_managed_quick_actions(self, *, is_managed: bool, running: bool) -> None:
+        show = bool(is_managed and running)
+        self.save_world_button.setVisible(show)
+        self.save_world_button.setEnabled(show)
 
     def build_invite_dialog(self) -> InviteFriendsDialog:
         dialog = InviteFriendsDialog(
@@ -532,6 +578,16 @@ class OverviewPage(BasePage):
                 "neutral",
             )
 
+    def set_auto_wake_status(self, status: AutoWakeStatus) -> None:
+        if status.listening:
+            self.auto_wake_badge.set_state("Auto-Wake: Ready", "success")
+        elif status.enabled:
+            self.auto_wake_badge.set_state("Auto-Wake: Standby", "neutral")
+        else:
+            self.auto_wake_badge.set_state("Auto-Wake: Off", "neutral")
+        if status.detail:
+            self.auto_wake_badge.setToolTip(status.detail)
+
     def set_backup_on_stop_checked(self, enabled: bool) -> None:
         self.backup_on_stop_check.blockSignals(True)
         try:
@@ -577,9 +633,11 @@ class OverviewPage(BasePage):
         self._host_ram_warn_bytes = max(1, int(host_ram_warn_gib)) * 1024 ** 3
 
     def update_readiness(self, readiness: ServerReadiness) -> None:
+        self._last_readiness = readiness
         label, tone = READINESS_DISPLAY.get(readiness, ("Unknown", "neutral"))
         self.server_state_label.setText(label)
         self.server_badge.set_state(label, tone)
+        self._sync_diagnose_button()
 
     def update_host_memory(
         self,
