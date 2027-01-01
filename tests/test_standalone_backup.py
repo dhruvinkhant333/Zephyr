@@ -268,11 +268,47 @@ def test_app_settings_standalone_backup_retention_defaults_and_validation(tmp_pa
     _app = QApplication.instance() or QApplication([])
     settings_mgr = SettingsManager(config_path=tmp_path / "settings.json")
     window = MainWindow(settings_manager=settings_mgr, auto_start=False, server_dir=tmp_path)
-    assert window.settings_page.standalone_retention_spin.value() == 7
+    assert window.backups_page.policy_section.is_expanded is False
+    assert window.backups_page.standalone_retention_spin.value() == 7
     assert window.standalone_backup_service.retention_count == 7
-    window.settings_page.standalone_retention_spin.setValue(0)
+    window.backups_page.standalone_retention_spin.setValue(0)
+    idx_scope = window.backups_page.backup_scope_combo.findData("world_only")
+    window.backups_page.backup_scope_combo.setCurrentIndex(idx_scope)
+    idx_comp = window.backups_page.backup_compression_combo.findData("tar_gz")
+    window.backups_page.backup_compression_combo.setCurrentIndex(idx_comp)
+    window.backups_page.backup_max_storage_spin.setValue(5)
+    window.backups_page.backup_exclude_edit.setText("logs,cache")
+    window.backups_page.save_policy_button.click()
     assert window.standalone_backup_service.retention_count == 0
+    assert window.standalone_backup_service.backup_scope == "world_only"
+    assert window.standalone_backup_service.backup_compression == "tar_gz"
+    assert window.standalone_backup_service.max_storage_gib == 5
     assert settings_mgr.current.standalone_backup_retention == 0
+    assert settings_mgr.current.backup_scope == "world_only"
+    assert settings_mgr.current.backup_compression == "tar_gz"
+    assert settings_mgr.current.backup_max_storage_gib == 5
+    assert settings_mgr.current.backup_exclude_patterns == "logs,cache"
+    assert "World Only" in window.backups_page.policy_section.badge.text()
+    assert "5 GiB cap" in window.backups_page.policy_section.badge.text()
+    # Standalone copy reflects tar.gz archive format and retention count dynamically
+    window.backups_page.set_backup_mode(standalone=True, retention_count=0)
+    assert ".tar.gz" in window.backups_page.notice_banner.label.text()
+    assert "Keep all snapshots" in window.backups_page.notice_banner.label.text()
+    assert "reflink" not in window.backups_page.service_kv._values["state"].text().lower()
+    assert ".tar.gz" in window.backups_page.service_kv._values["state"].text()
+    # History card hidden in Simple Mode when standalone, visible in Advanced Mode / systemd mode
+    window.backups_page.set_advanced_mode(False)
+    assert window.backups_page.runs_card.isHidden() is True
+    window.backups_page.set_advanced_mode(True)
+    assert window.backups_page.runs_card.isHidden() is False
+    window.backups_page.set_advanced_mode(False)
+    window.backups_page.set_backup_mode(standalone=False)
+    assert window.backups_page.runs_card.isHidden() is False
+    # Switching back to reflink updates banner and service card copy
+    window.backups_page.set_backup_mode(standalone=True, retention_count=3, compression="reflink")
+    assert "cp -a --reflink=auto" in window.backups_page.notice_banner.label.text()
+    assert "Keep latest 3 snapshot(s)" in window.backups_page.notice_banner.label.text()
+    assert "cp -a --reflink=auto" in window.backups_page.service_kv._values["state"].text()
     window.close()
 
 

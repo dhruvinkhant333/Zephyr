@@ -17,6 +17,10 @@ from PySide6.QtWidgets import (
 from zephyr.models.session import CrossplayStatus
 from zephyr.models.tunnel import TunnelState, TunnelStatus
 from zephyr.ui.components.cards import Card, InfoBanner, StatusBadge
+from zephyr.ui.pages.helpers import (
+    TAILSCALE_TURN_OFF_CMD,
+    TAILSCALE_TURN_ON_CMD,
+)
 
 
 def _wrapping_label(text: str, object_name: str = "") -> QLabel:
@@ -119,7 +123,7 @@ class InviteFriendsDialog(QDialog):
 
         self.privacy_mode_banner = InfoBanner(
             "Strict Privacy Mode is active — external sharing (Tailscale checks and playit.gg tunnels) "
-            "is disabled until you turn Privacy Mode off in Settings.",
+            "is disabled until you turn Privacy Mode off on the Network tab.",
             "info",
         )
         self.privacy_mode_banner.setVisible(self._privacy_mode)
@@ -146,48 +150,19 @@ class InviteFriendsDialog(QDialog):
             self.safety_warning_banner.hide()
         layout.addWidget(self.safety_warning_banner)
 
-        # Option 1: Private Tailscale
-        ts_title = (
-            "OPTION 1: PRIVATE (BEST FOR REGULAR FRIENDS)"
-            if simple_mode
-            else "1. PRIVATE (RECOMMENDED) — TAILSCALE MACHINE SHARE"
-        )
-        ts_body = (
-            "Friends install Tailscale (Windows/Mac/Linux), accept your PC share, "
-            "and paste the address above in Minecraft Multiplayer."
-            if simple_mode
-            else (
-                "• Install Tailscale on Windows, macOS, or Linux and accept your Machine Share invite.\n"
-                "• Open Minecraft Java Edition → Multiplayer → Direct Connection / Add Server.\n"
-                "• Paste the address above. No router port forwarding is required."
-            )
-        )
-        self.ts_card = Card(ts_title)
-        self.ts_card.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
-        )
-        self.ts_card.body_layout.addWidget(_wrapping_label(ts_body))
-        layout.addWidget(self.ts_card)
-
-        # Option 2: Zero-install alternative
+        # Option 1 (Recommended): Built-in playit.gg tunnel (1-click, auto-off)
         playit_title = (
-            "OPTION 2: NO-INSTALL LINK (playit.gg)"
+            "1. PLAYIT.GG TUNNEL"
             if simple_mode
-            else "2. ZERO-INSTALL ALTERNATIVE (playit.gg)"
+            else "1. BUILT-IN PLAYIT.GG TUNNEL (ZERO-INSTALL)"
         )
-        playit_body = (
-            "Run playit.gg on your PC so friends can join with a link without installing "
-            "anything. Turn on Friends-Only Mode first."
-            if simple_mode
-            else (
-                "If friends cannot install Tailscale, a host-side playit.gg TCP tunnel lets them "
-                "join with no extra software. Keep Minecraft bound to 127.0.0.1 and ALWAYS enable "
-                "white-list=true + enforce-whitelist=true before sharing a tunnel address."
-            )
-        )
-        self.playit_card = Card(playit_title)
+        self.recommended_badge = StatusBadge("Recommended · 1-Click · Auto-Off", "success")
+        self.playit_card = Card(playit_title, accessory=self.recommended_badge)
         self.playit_card.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
+        )
+        playit_body = (
+            "No terminal, no sudo, no 24/7 background VPN — starts in 1 click and turns off automatically when the server stops."
         )
         self.playit_card.body_layout.addWidget(_wrapping_label(playit_body))
 
@@ -249,6 +224,50 @@ class InviteFriendsDialog(QDialog):
             ),
         )
         layout.addWidget(self.playit_card)
+
+        # Option 2 (Secondary / Optional): On-demand Tailscale private VPN
+        ts_title = (
+            "OPTION 2: TAILSCALE (OPTIONAL PRIVATE VPN)"
+            if simple_mode
+            else "2. TAILSCALE (OPTIONAL PRIVATE VPN — ON-DEMAND)"
+        )
+        ts_body = (
+            "Only turn Tailscale on while playing with friends — no need to keep it running 24/7. "
+            "Zephyr never runs sudo itself; use these buttons to copy the command into a terminal:"
+        )
+        self.ts_card = Card(ts_title, accessory=StatusBadge("Optional", "neutral"))
+        self.ts_card.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum
+        )
+        self.ts_card.body_layout.addWidget(_wrapping_label(ts_body, "muted"))
+
+        ts_btn_row = QHBoxLayout()
+        ts_btn_row.setSpacing(8)
+        self.copy_ts_on_button = QPushButton("Copy Turn ON Command")
+        self.copy_ts_on_button.setAccessibleName("Copy Tailscale turn on command")
+        self.copy_ts_on_button.setAccessibleDescription(
+            "Copy the command to start Tailscale on demand without running sudo inside Zephyr."
+        )
+        self.copy_ts_on_button.clicked.connect(
+            lambda: self._copy_ts_command(TAILSCALE_TURN_ON_CMD, self.copy_ts_on_button, "Copy Turn ON Command")
+        )
+        self.copy_ts_off_button = QPushButton("Copy Turn OFF Command")
+        self.copy_ts_off_button.setAccessibleName("Copy Tailscale turn off command")
+        self.copy_ts_off_button.setAccessibleDescription(
+            "Copy the command to disconnect and stop Tailscale when finished playing."
+        )
+        self.copy_ts_off_button.clicked.connect(
+            lambda: self._copy_ts_command(TAILSCALE_TURN_OFF_CMD, self.copy_ts_off_button, "Copy Turn OFF Command")
+        )
+        ts_btn_row.addWidget(self.copy_ts_on_button)
+        ts_btn_row.addWidget(self.copy_ts_off_button)
+        ts_btn_row.addStretch()
+        self.ts_card.body_layout.addLayout(ts_btn_row)
+
+        self.ts_copy_feedback = _wrapping_label("", "muted")
+        self.ts_copy_feedback.hide()
+        self.ts_card.body_layout.addWidget(self.ts_copy_feedback)
+        layout.addWidget(self.ts_card)
 
         # Optional GeyserMC Crossplay section
         self.crossplay_card = Card("CROSSPLAY DETECTED (GEYSERMC)")
@@ -375,3 +394,14 @@ class InviteFriendsDialog(QDialog):
         if clipboard is not None:
             clipboard.setText(self._join_address)
         self.address_copied.emit(self._join_address)
+
+    def _copy_ts_command(self, command: str, button: QPushButton, default_label: str) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(command)
+        self.copy_ts_on_button.setText("Copy Turn ON Command")
+        self.copy_ts_off_button.setText("Copy Turn OFF Command")
+        button.setText("Copied!")
+        self.ts_copy_feedback.setText(f"Copied to clipboard: {command}")
+        self.ts_copy_feedback.show()
+        self.address_copied.emit(command)

@@ -108,8 +108,16 @@ class GuidePage(BasePage):
         )
         self.friends_card.body_layout.addWidget(
             _body_label(
-                "• To invite friends over the internet, choose either private sharing (Tailscale) "
-                "or the built-in playit.gg tunnel inside the Invite Friends guide."
+                "• Easiest way: click Invite Friends on Overview and use the built-in playit.gg Tunnel "
+                "(Recommended · 1-Click · Auto-Off). No terminal, no sudo, and it shuts off automatically "
+                "when you stop the server."
+            )
+        )
+        self.friends_card.body_layout.addWidget(
+            _body_label(
+                "• Optional private VPN: if you prefer Tailscale, you only need it on while playing with friends. "
+                "Use the Copy Turn ON Command / Copy Turn OFF Command buttons in Invite Friends or the Network tab "
+                "to paste into a terminal anytime."
             )
         )
         self.friends_card.body_layout.addWidget(

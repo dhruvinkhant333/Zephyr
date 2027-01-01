@@ -35,18 +35,9 @@ from zephyr.models.profile import ServerProfile, validate_server_jar
 from zephyr.models.runtime import JvmPreset
 from zephyr.models.settings import (
     DEFAULT_AUTO_WAKE_COOLDOWN_SECONDS,
-    DEFAULT_BACKUP_COMPRESSION,
-    DEFAULT_BACKUP_EXCLUDE_PATTERNS,
-    DEFAULT_BACKUP_MAX_STORAGE_GIB,
-    DEFAULT_BACKUP_SCOPE,
-    DEFAULT_STANDALONE_BACKUP_RETENTION,
     HARDWARE_PROFILE_LABELS,
     MAX_AUTO_WAKE_COOLDOWN_SECONDS,
-    MAX_BACKUP_MAX_STORAGE_GIB,
-    MAX_STANDALONE_BACKUP_RETENTION,
     MIN_AUTO_WAKE_COOLDOWN_SECONDS,
-    MIN_BACKUP_MAX_STORAGE_GIB,
-    MIN_STANDALONE_BACKUP_RETENTION,
     VALID_AUTO_STOP_EMPTY_MINUTES,
     VALID_CPU_CRIT_THRESHOLDS,
     VALID_CPU_WARN_THRESHOLDS,
@@ -76,6 +67,8 @@ class SettingsPage(BasePage):
     tuning_apply_requested = Signal(object)
     laptop_preset_requested = Signal()
     runtime_profile_updated = Signal(object)
+    open_backup_policy_requested = Signal()
+    open_network_requested = Signal()
 
     def __init__(self, config_path: str = "", parent=None):
         super().__init__(
@@ -85,6 +78,7 @@ class SettingsPage(BasePage):
         )
         self._active_profile: ServerProfile | None = None
         self._detected_java_major: int | None = None
+        self._cached_backup_and_privacy: dict[str, object] = {}
 
         self._updating_widgets = False
 
@@ -161,69 +155,6 @@ class SettingsPage(BasePage):
             self.auto_stop_empty_combo.addItem(label, mins)
         self.auto_stop_empty_combo.currentIndexChanged.connect(self._emit_settings)
 
-        self.backup_on_stop_check = QCheckBox(
-            "Trigger minecraft-backup.service automatically after server stops"
-        )
-        self.backup_on_stop_check.setAccessibleName("Backup on stop")
-        self.backup_on_stop_check.setAccessibleDescription(
-            "Run the existing minecraft-backup.service unit once after the server stops and port 25565 is free."
-        )
-        self.backup_on_stop_check.toggled.connect(self._emit_settings)
-
-        self.standalone_retention_spin = QSpinBox()
-        self.standalone_retention_spin.setRange(
-            MIN_STANDALONE_BACKUP_RETENTION,
-            MAX_STANDALONE_BACKUP_RETENTION,
-        )
-        self.standalone_retention_spin.setValue(DEFAULT_STANDALONE_BACKUP_RETENTION)
-        self.standalone_retention_spin.setSpecialValueText("Keep all (disabled)")
-        self.standalone_retention_spin.setSuffix(" snapshots")
-        self.standalone_retention_spin.setAccessibleName("Standalone backup retention")
-        self.standalone_retention_spin.setAccessibleDescription(
-            "Maximum number of timestamped standalone backup snapshots to keep per managed server (0 keeps all snapshots)."
-        )
-        self.standalone_retention_spin.valueChanged.connect(self._emit_settings)
-
-        self.backup_scope_combo = QComboBox()
-        self.backup_scope_combo.setAccessibleName("Backup scope")
-        self.backup_scope_combo.setAccessibleDescription(
-            "Choose whether standalone backups save only worlds and core config files or the full server folder."
-        )
-        self.backup_scope_combo.addItem("Full Server (all files except excludes)", "full_server")
-        self.backup_scope_combo.addItem("World + Configs Only (smaller backups)", "world_only")
-        self.backup_scope_combo.currentIndexChanged.connect(self._emit_settings)
-
-        self.backup_compression_combo = QComboBox()
-        self.backup_compression_combo.setAccessibleName("Backup format")
-        self.backup_compression_combo.setAccessibleDescription(
-            "Choose fast reflink directory copies or compressed .tar.gz archives to save disk space."
-        )
-        self.backup_compression_combo.addItem("Fast Reflink Copy (directory)", "reflink")
-        self.backup_compression_combo.addItem("Compressed Archive (.tar.gz)", "tar_gz")
-        self.backup_compression_combo.currentIndexChanged.connect(self._emit_settings)
-
-        self.backup_exclude_edit = QLineEdit()
-        self.backup_exclude_edit.setPlaceholderText(DEFAULT_BACKUP_EXCLUDE_PATTERNS)
-        self.backup_exclude_edit.setAccessibleName("Backup exclude patterns")
-        self.backup_exclude_edit.setAccessibleDescription(
-            "Comma-separated folder or file names to skip during standalone backups (e.g. logs,cache,libraries,versions)."
-        )
-        self.backup_exclude_edit.editingFinished.connect(self._emit_settings)
-
-        self.backup_max_storage_spin = QSpinBox()
-        self.backup_max_storage_spin.setRange(
-            MIN_BACKUP_MAX_STORAGE_GIB,
-            MAX_BACKUP_MAX_STORAGE_GIB,
-        )
-        self.backup_max_storage_spin.setValue(DEFAULT_BACKUP_MAX_STORAGE_GIB)
-        self.backup_max_storage_spin.setSpecialValueText("Unlimited")
-        self.backup_max_storage_spin.setSuffix(" GiB")
-        self.backup_max_storage_spin.setAccessibleName("Maximum backup storage cap")
-        self.backup_max_storage_spin.setAccessibleDescription(
-            "Optional total storage cap in GiB for standalone snapshots (0 = unlimited). Oldest snapshots prune automatically."
-        )
-        self.backup_max_storage_spin.valueChanged.connect(self._emit_settings)
-
         self.auto_wake_check = QCheckBox(
             "Auto-Wake on Join — keep a tiny listener active while stopped so whitelisted friends can wake the server automatically"
         )
@@ -256,17 +187,40 @@ class SettingsPage(BasePage):
 
         auto_form.addRow("Sleep Protection", self.keep_awake_check)
         auto_form.addRow("Auto-Stop on Empty", self.auto_stop_empty_combo)
-        auto_form.addRow("Backup on Stop", self.backup_on_stop_check)
         auto_form.addRow("Auto-Wake on Join", self.auto_wake_check)
         auto_form.addRow("Wake Access", self.auto_wake_whitelist_check)
         auto_form.addRow("Wake Cooldown", self.auto_wake_cooldown_spin)
-        auto_form.addRow("Standalone Backup Retention", self.standalone_retention_spin)
-        auto_form.addRow("Backup Scope", self.backup_scope_combo)
-        auto_form.addRow("Backup Format", self.backup_compression_combo)
-        auto_form.addRow("Exclude Folders / Files", self.backup_exclude_edit)
-        auto_form.addRow("Max Backup Storage", self.backup_max_storage_spin)
         self.session_auto_card.body_layout.addLayout(auto_form)
         self.page_layout.addWidget(self.session_auto_card)
+
+        self.quick_links_card = Card("QUICK LINKS")
+        ql_note = QLabel(
+            "Backup scope, compression, retention, and Privacy / Remote Access controls live directly on their own pages."
+        )
+        ql_note.setObjectName("muted")
+        ql_note.setWordWrap(True)
+        self.quick_links_card.body_layout.addWidget(ql_note)
+        ql_row = QHBoxLayout()
+        ql_row.setSpacing(10)
+        self.open_backup_policy_button = QPushButton("Configure Backup Policy →")
+        self.open_backup_policy_button.setAccessibleName("Open backup policy settings")
+        self.open_backup_policy_button.setAccessibleDescription(
+            "Switch to the Backups tab and expand Backup Settings & Policy."
+        )
+        self.open_backup_policy_button.clicked.connect(
+            self.open_backup_policy_requested.emit
+        )
+        self.open_network_button = QPushButton("Privacy && Remote Access →")
+        self.open_network_button.setAccessibleName("Open privacy and remote access page")
+        self.open_network_button.setAccessibleDescription(
+            "Switch to the Network tab to toggle Strict Privacy Mode and remote sharing helpers."
+        )
+        self.open_network_button.clicked.connect(self.open_network_requested.emit)
+        ql_row.addWidget(self.open_backup_policy_button)
+        ql_row.addWidget(self.open_network_button)
+        ql_row.addStretch()
+        self.quick_links_card.body_layout.addLayout(ql_row)
+        self.page_layout.addWidget(self.quick_links_card)
 
         self.tuning_card = Card("HOST+PLAY SERVER TUNING (server.properties)")
         tuning_card = self.tuning_card
@@ -455,22 +409,12 @@ class SettingsPage(BasePage):
         )
         self.owner_username_edit.editingFinished.connect(self._emit_settings)
 
-        self.privacy_mode_check = QCheckBox(
-            "Strict Privacy Mode — disable Tailscale checks and hide Tailnet IPs"
-        )
-        self.privacy_mode_check.setAccessibleName("Strict Privacy Mode")
-        self.privacy_mode_check.setAccessibleDescription(
-            "Stop all Tailscale CLI checks, hide Tailnet addresses/devices, and disable external sharing tunnels."
-        )
-        self.privacy_mode_check.toggled.connect(self._emit_settings)
-
         form.addRow("Theme", self.theme_combo)
         form.addRow("Status Refresh Interval", self.refresh_combo)
         form.addRow("Log Buffer Limit", self.log_limit_combo)
         form.addRow("Live Console Behavior", self.auto_follow_check)
         form.addRow("", self.wrap_lines_check)
         form.addRow("Owner Minecraft Username", self.owner_username_edit)
-        form.addRow("Privacy / Offline-Only", self.privacy_mode_check)
         self.pref_card.body_layout.addLayout(form)
 
         actions = QHBoxLayout()
@@ -779,13 +723,12 @@ class SettingsPage(BasePage):
         self.notif_form.setRowVisible(self.notif_cooldown_combo, adv)
 
         owner_label = self.pref_form.labelForField(self.owner_username_edit)
+        self.keep_awake_check.setText(
+            "Keep host awake while server session is active (systemd-inhibit)"
+            if adv
+            else "Keep PC awake while playing"
+        )
         if adv:
-            self.keep_awake_check.setText(
-                "Keep host awake while server session is active (systemd-inhibit)"
-            )
-            self.backup_on_stop_check.setText(
-                "Trigger minecraft-backup.service automatically after server stops"
-            )
             self.tuning_card.set_heading("HOST+PLAY SERVER TUNING (server.properties)")
             self.tuning_note.setText(
                 "Changes show a diff preview, require confirmation, create a .pre-change backup, "
@@ -813,10 +756,6 @@ class SettingsPage(BasePage):
                 "Sustained CPU / memory overload incidents"
             )
         else:
-            self.keep_awake_check.setText("Keep PC awake while playing")
-            self.backup_on_stop_check.setText(
-                "Automatically back up world after stopping"
-            )
             self.tuning_card.set_heading("WORLD & PERFORMANCE TUNING")
             self.tuning_note.setText(
                 "Changes are previewed and backed up before saving. Restart the server after applying."
@@ -1019,21 +958,18 @@ class SettingsPage(BasePage):
                     combo.setCurrentIndex(c_idx)
 
             self.keep_awake_check.setChecked(settings.keep_awake_during_session)
-            self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
             self.auto_wake_check.setChecked(settings.auto_wake_enabled)
             self.auto_wake_whitelist_check.setChecked(settings.auto_wake_whitelist_only)
             self.auto_wake_cooldown_spin.setValue(settings.auto_wake_cooldown_seconds)
-            self.standalone_retention_spin.setValue(settings.standalone_backup_retention)
-            for combo, val in (
-                (self.backup_scope_combo, settings.backup_scope),
-                (self.backup_compression_combo, settings.backup_compression),
-            ):
-                b_idx = combo.findData(val)
-                if b_idx >= 0:
-                    combo.setCurrentIndex(b_idx)
-            self.backup_exclude_edit.setText(settings.backup_exclude_patterns)
-            self.backup_max_storage_spin.setValue(settings.backup_max_storage_gib)
-            self.privacy_mode_check.setChecked(settings.privacy_mode_enabled)
+            self._cached_backup_and_privacy = {
+                "backup_on_stop_enabled": settings.backup_on_stop_enabled,
+                "standalone_backup_retention": settings.standalone_backup_retention,
+                "backup_scope": settings.backup_scope,
+                "backup_compression": settings.backup_compression,
+                "backup_exclude_patterns": settings.backup_exclude_patterns,
+                "backup_max_storage_gib": settings.backup_max_storage_gib,
+                "privacy_mode_enabled": settings.privacy_mode_enabled,
+            }
             self.notifications_enabled_check.setChecked(settings.notifications_enabled)
             self.tray_icon_enabled_check.setChecked(settings.tray_icon_enabled)
             self.notify_server_crash_check.setChecked(settings.notify_server_crash)
@@ -1113,20 +1049,10 @@ class SettingsPage(BasePage):
             "auto_stop_empty_minutes": int(
                 self.auto_stop_empty_combo.currentData() or 0
             ),
-            "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
             "auto_wake_enabled": self.auto_wake_check.isChecked(),
             "auto_wake_whitelist_only": self.auto_wake_whitelist_check.isChecked(),
             "auto_wake_cooldown_seconds": self.auto_wake_cooldown_spin.value(),
-            "standalone_backup_retention": self.standalone_retention_spin.value(),
-            "backup_scope": str(
-                self.backup_scope_combo.currentData() or DEFAULT_BACKUP_SCOPE
-            ),
-            "backup_compression": str(
-                self.backup_compression_combo.currentData() or DEFAULT_BACKUP_COMPRESSION
-            ),
-            "backup_exclude_patterns": self.backup_exclude_edit.text(),
-            "backup_max_storage_gib": self.backup_max_storage_spin.value(),
-            "privacy_mode_enabled": self.privacy_mode_check.isChecked(),
+            **self._cached_backup_and_privacy,
             "refresh_interval_seconds": int(self.refresh_combo.currentData() or 5),
             "log_history_lines": int(self.log_limit_combo.currentData() or 500),
             "log_auto_follow": self.auto_follow_check.isChecked(),

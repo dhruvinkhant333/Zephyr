@@ -516,10 +516,15 @@ class MainWindow(QMainWindow):
         self.backups_page.backup_now_requested.connect(self._on_backup_now_requested)
         self.backups_page.restore_requested.connect(self._on_restore_requested)
         self.backups_page.delete_requested.connect(self._on_delete_backup_requested)
+        self.backups_page.backup_policy_saved.connect(self._on_backup_policy_saved)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
         self.restore_page.restore_requested.connect(self._on_restore_requested)
         self.storage_page.refresh_requested.connect(self.storage_service.refresh)
         self.network_page.refresh_requested.connect(self.network_service.refresh)
+        self.network_page.privacy_mode_toggled.connect(self._on_privacy_mode_toggled)
+        self.network_page.command_copied.connect(
+            lambda cmd: self.statusBar().showMessage(f"Copied command: {cmd}")
+        )
 
         self.settings_page.load_settings(self._settings)
         self.settings_page.settings_submitted.connect(self._save_settings)
@@ -531,6 +536,8 @@ class MainWindow(QMainWindow):
         self.settings_page.runtime_profile_updated.connect(
             self._on_runtime_profile_updated
         )
+        self.settings_page.open_backup_policy_requested.connect(self._open_backup_policy)
+        self.settings_page.open_network_requested.connect(self._open_network_page)
         self.settings_page.set_active_profile(
             self._active_profile, probe_java=self._auto_start
         )
@@ -543,6 +550,9 @@ class MainWindow(QMainWindow):
             ),
         )
         self.performance_page.set_source_mode(self._active_profile.is_process_managed)
+        self.network_page.set_runner_mode(
+            is_managed=self._active_profile.is_process_managed
+        )
         self.sidebar.set_console_mode(self._active_profile.is_process_managed)
 
         root.addWidget(self.sidebar)
@@ -727,6 +737,7 @@ class MainWindow(QMainWindow):
             profile.name if profile.is_process_managed else profile.systemd_unit,
         )
         self.performance_page.set_source_mode(profile.is_process_managed)
+        self.network_page.set_runner_mode(is_managed=profile.is_process_managed)
         self.sidebar.set_console_mode(profile.is_process_managed)
         self.settings_page.set_active_profile(profile, probe_java=self._auto_start)
         self.managed_runner.set_profile(profile)
@@ -955,6 +966,38 @@ class MainWindow(QMainWindow):
         })
         self.settings_page.load_settings(updated)
         self._save_settings(updated)
+
+    def _on_backup_policy_saved(self, payload: dict[str, object]) -> None:
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            **payload,
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+        self.statusBar().showMessage("Backup policy saved.")
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_operation_feedback("Backup policy saved.", "success")
+
+    def _on_privacy_mode_toggled(self, enabled: bool) -> None:
+        enabled_bool = bool(enabled)
+        if enabled_bool == self._settings.privacy_mode_enabled:
+            return
+        updated = AppSettings.from_mapping({
+            **self._settings.to_dict(),
+            "privacy_mode_enabled": enabled_bool,
+        })
+        self.settings_page.load_settings(updated)
+        self._save_settings(updated)
+
+    def _open_backup_policy(self) -> None:
+        self.navigate_to("backups")
+        if hasattr(self, "backups_page"):
+            self.backups_page.policy_section.set_expanded(True)
+
+    def _open_network_page(self) -> None:
+        if self._settings.ui_mode != "advanced":
+            self._on_advanced_mode_toggled(True)
+        self.navigate_to("network")
 
     def _sync_keep_awake(self) -> None:
         if not hasattr(self, "keep_awake_guard"):
@@ -1633,6 +1676,12 @@ class MainWindow(QMainWindow):
         if status.is_active and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
         else:
+            if (
+                status.active_state == "inactive"
+                and hasattr(self, "tunnel_service")
+                and self.tunnel_service.status.is_running
+            ):
+                self.tunnel_service.stop_tunnel()
             armed_before = (
                 hasattr(self, "backup_on_stop")
                 and self.backup_on_stop.is_armed
@@ -1814,7 +1863,11 @@ class MainWindow(QMainWindow):
 
     def update_network(self, network: NetworkStatus) -> None:
         self._network_status = network
-        assessment = assess_remote_access(network, self._server_config)
+        assessment = assess_remote_access(
+            network,
+            self._server_config,
+            is_managed=self._active_profile.is_process_managed,
+        )
         self._remote_access = assessment
         self.overview_page.update_network(network, assessment)
         self.network_page.update_network(network, assessment)
@@ -1841,7 +1894,11 @@ class MainWindow(QMainWindow):
             if 1 <= cfg_port <= 65535:
                 self.restore_page.update_preflight_context(port=cfg_port)
         if self._network_status is not None:
-            assessment = assess_remote_access(self._network_status, config)
+            assessment = assess_remote_access(
+                self._network_status,
+                config,
+                is_managed=self._active_profile.is_process_managed,
+            )
             self._remote_access = assessment
             self.overview_page.update_network(self._network_status, assessment)
             if hasattr(self, "notification_service"):
@@ -2213,6 +2270,10 @@ class MainWindow(QMainWindow):
         )
         if hasattr(self, "network_service"):
             self.network_service.set_privacy_mode(settings.privacy_mode_enabled)
+        if hasattr(self, "backups_page"):
+            self.backups_page.load_backup_policy(settings)
+        if hasattr(self, "network_page"):
+            self.network_page.set_privacy_mode_checked(settings.privacy_mode_enabled)
         if hasattr(self, "overview_page"):
             self.overview_page.set_privacy_mode(settings.privacy_mode_enabled)
         if (

@@ -1,9 +1,10 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -241,3 +242,96 @@ class PageHeader(QWidget):
 
     def add_action(self, widget: QWidget) -> None:
         self.actions_layout.addWidget(widget)
+
+
+class CollapsibleSection(QFrame):
+    """Dark-themed expandable section preserving all child widgets when collapsed."""
+
+    toggled = Signal(bool)
+
+    def __init__(
+        self,
+        title: str,
+        badge_text: str = "",
+        expanded: bool = False,
+        *,
+        badge_tone: str = "neutral",
+        accessory: QWidget | None = None,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self.setObjectName("card")
+        self._title = title
+        self._expanded = bool(expanded)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 14, 20, 14)
+        outer.setSpacing(0)
+
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(10)
+
+        self.toggle_button = QPushButton(self._header_text())
+        self.toggle_button.setFlat(True)
+        self.toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.toggle_button.setAccessibleName(title)
+        self.toggle_button.setAccessibleDescription(
+            f"Expand or collapse {title} details."
+        )
+        self.toggle_button.setStyleSheet(
+            "QPushButton { background: transparent; border: none; padding: 2px 0px; "
+            "text-align: left; font-size: 11px; font-weight: 700; letter-spacing: 0.9px; }"
+            "QPushButton:hover { background: transparent; }"
+        )
+        self.toggle_button.clicked.connect(self._on_toggle_clicked)
+        header_row.addWidget(self.toggle_button, 1)
+
+        self.badge = StatusBadge(badge_text, badge_tone)
+        self.badge.setVisible(bool(badge_text))
+        header_row.addWidget(self.badge)
+
+        if accessory is not None:
+            header_row.addWidget(accessory)
+
+        outer.addLayout(header_row)
+
+        self.content = QWidget(self)
+        self.body_layout = QVBoxLayout(self.content)
+        self.body_layout.setContentsMargins(0, 12, 0, 2)
+        self.body_layout.setSpacing(10)
+        outer.addWidget(self.content)
+
+        self.content.setVisible(self._expanded)
+
+    def _header_text(self) -> str:
+        arrow = "▾" if self._expanded else "▸"
+        escaped_title = self._title.replace("&", "&&")
+        return f"{arrow}  {escaped_title}"
+
+    @property
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def _on_toggle_clicked(self) -> None:
+        self.set_expanded(not self._expanded)
+
+    def set_expanded(self, expanded: bool) -> None:
+        new_state = bool(expanded)
+        self._expanded = new_state
+        self.toggle_button.setText(self._header_text())
+        self.content.setVisible(new_state)
+        self.toggled.emit(new_state)
+
+    def set_title(self, title: str) -> None:
+        self._title = title
+        self.toggle_button.setText(self._header_text())
+        self.toggle_button.setAccessibleName(title)
+
+    def set_badge(self, text: str, tone: str = "neutral") -> None:
+        if text:
+            self.badge.set_state(text, tone)
+            self.badge.setVisible(True)
+        else:
+            self.badge.setVisible(False)
