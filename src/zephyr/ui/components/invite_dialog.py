@@ -46,6 +46,7 @@ class InviteFriendsDialog(QDialog):
         tunnel_status: TunnelStatus | None = None,
         tunnel_allowed: bool = True,
         tunnel_block_reason: str = "",
+        privacy_mode: bool = False,
         simple_mode: bool = True,
         parent: QWidget | None = None,
     ):
@@ -57,6 +58,7 @@ class InviteFriendsDialog(QDialog):
         self._tunnel_status = tunnel_status or TunnelStatus(state=TunnelState.NOT_INSTALLED)
         self._tunnel_allowed = tunnel_allowed
         self._tunnel_block_reason = tunnel_block_reason
+        self._privacy_mode = bool(privacy_mode)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(16, 16, 16, 14)
@@ -114,6 +116,14 @@ class InviteFriendsDialog(QDialog):
         self.local_only_note = _wrapping_label(note_text, "muted")
         self.local_only_note.setVisible(not (is_private or is_tunnel))
         layout.addWidget(self.local_only_note)
+
+        self.privacy_mode_banner = InfoBanner(
+            "Strict Privacy Mode is active — external sharing (Tailscale checks and playit.gg tunnels) "
+            "is disabled until you turn Privacy Mode off in Settings.",
+            "info",
+        )
+        self.privacy_mode_banner.setVisible(self._privacy_mode)
+        layout.addWidget(self.privacy_mode_banner)
 
         # Plain safety warning when whitelist is off in offline mode
         warning_text = (
@@ -231,8 +241,12 @@ class InviteFriendsDialog(QDialog):
         self.playit_card.body_layout.addWidget(self.tunnel_gate_label)
         self.update_tunnel_status(
             self._tunnel_status,
-            allowed=self._tunnel_allowed,
-            block_reason=self._tunnel_block_reason,
+            allowed=self._tunnel_allowed and not self._privacy_mode,
+            block_reason=(
+                "Disabled while Strict Privacy Mode is active."
+                if self._privacy_mode
+                else self._tunnel_block_reason
+            ),
         )
         layout.addWidget(self.playit_card)
 

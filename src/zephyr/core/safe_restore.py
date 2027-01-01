@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tarfile
 from typing import Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
@@ -58,13 +59,57 @@ def _inspect_real_directory(path: Path, label: str) -> tuple[Path | None, str]:
     return resolved, ""
 
 
+def _inspect_real_snapshot(path: Path, label: str) -> tuple[Path | None, str]:
+    """Ensure snapshot exists, is not a symlink, and is a directory or .tar.gz regular file."""
+    try:
+        lst = os.lstat(path)
+    except FileNotFoundError:
+        return None, f"{label} does not exist: {path}"
+    except OSError as exc:
+        return None, f"{label} is inaccessible: {exc}"
+
+    if stat.S_ISLNK(lst.st_mode):
+        return None, f"{label} must not be a symlink: {path}"
+    if not (
+        stat.S_ISDIR(lst.st_mode)
+        or (stat.S_ISREG(lst.st_mode) and path.name.endswith(".tar.gz"))
+    ):
+        return None, f"{label} must be a directory or .tar.gz archive: {path}"
+
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        return None, f"Unable to resolve {label}: {exc}"
+    return resolved, ""
+
+
+def _extract_tar_gz_safe(archive_path: Path, target_dir: Path) -> tuple[bool, str]:
+    """Extract a verified .tar.gz snapshot archive safely without traversal or links."""
+    try:
+        target_dir.mkdir(parents=False, exist_ok=False)
+        with tarfile.open(archive_path, mode="r:gz") as tf:
+            for member in tf.getmembers():
+                raw = member.name.replace("\\", "/")
+                if raw.startswith("/") or ".." in Path(raw).parts:
+                    return False, f"Unsafe archive path rejected: {raw}"
+                if member.issym() or member.islnk() or member.isdev():
+                    return False, f"Unsafe link/device entry rejected: {raw}"
+            tf.extractall(path=target_dir, filter="data")
+        return True, ""
+    except (OSError, tarfile.TarError) as exc:
+        return False, f"Failed to extract tar.gz archive: {exc}"
+
+
 def _run_allowlisted_cp(
     snapshot_path: Path,
     target_dir: Path,
     *,
     timeout_sec: int = _COPY_TIMEOUT_SECONDS,
 ) -> tuple[bool, str]:
-    """Copy a verified snapshot into place using strictly allowlisted `cp`."""
+    """Restore a verified snapshot directory via allowlisted `cp` or safe tar.gz extraction."""
+    if snapshot_path.is_file() and snapshot_path.name.endswith(".tar.gz"):
+        return _extract_tar_gz_safe(snapshot_path, target_dir)
+
     program = "cp"
     if program not in ALLOWED_EXECUTABLES:
         return False, f"Executable '{program}' is not allowlisted."
@@ -187,7 +232,7 @@ def validate_safe_restore_plan(
     if resolved_backup_root is None:
         return None, err
 
-    resolved_snap, err = _inspect_real_directory(snap, "Snapshot directory")
+    resolved_snap, err = _inspect_real_snapshot(snap, "Snapshot")
     if resolved_snap is None:
         return None, err
 

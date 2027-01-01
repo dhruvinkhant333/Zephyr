@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shlex
 import stat
+import tarfile
 import threading
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
@@ -476,12 +477,137 @@ def _detect_layout(
     return "unknown", None, None
 
 
+def _verify_tar_gz_snapshot(
+    archive_path: Path,
+    name: str,
+    size_bytes: int | None,
+) -> BackupVerificationResult:
+    """Read-only metadata inspection of a .tar.gz snapshot archive without extracting."""
+    path_str = str(archive_path)
+    issues: list[str] = []
+    warnings: list[str] = []
+    member_names: set[str] = set()
+    mca_classic = 0
+    mca_modern = 0
+    has_level = False
+    has_direct_world = False
+    has_props = False
+    has_wl = False
+    has_ops = False
+    unsafe_member = ""
+
+    try:
+        with tarfile.open(archive_path, mode="r:gz") as tf:
+            for member in tf.getmembers():
+                raw_name = member.name.replace("\\", "/")
+                norm = raw_name.lstrip("./") if raw_name.startswith("./") else raw_name
+                if raw_name.startswith("/") or ".." in Path(raw_name).parts:
+                    unsafe_member = f"Unsafe archive path detected: {raw_name}"
+                    break
+                if member.issym() or member.islnk() or member.isdev():
+                    unsafe_member = f"Refusing archive containing link/device entry: {raw_name}"
+                    break
+                if not norm:
+                    continue
+                member_names.add(norm)
+                parts = norm.strip("/").split("/")
+                if len(parts) >= 2 and parts[1] == "level.dat" and member.isfile() and member.size > 0:
+                    has_level = True
+                    has_direct_world = True
+                elif norm == "level.dat" and member.isfile() and member.size > 0:
+                    has_level = True
+                if norm.endswith(".mca") and member.isfile() and member.size > 0:
+                    if "/dimensions/minecraft/overworld/region/" in f"/{norm}":
+                        mca_modern += 1
+                    elif "/region/" in f"/{norm}":
+                        mca_classic += 1
+                if norm == "server.properties" and member.isfile() and member.size > 0:
+                    has_props = True
+                if norm == "whitelist.json" and member.isfile():
+                    has_wl = True
+                if norm == "ops.json" and member.isfile():
+                    has_ops = True
+    except (OSError, tarfile.TarError) as exc:
+        return BackupVerificationResult(
+            backup_path=path_str,
+            backup_name=name,
+            state=BackupVerificationState.UNREADABLE,
+            size_bytes=size_bytes,
+            issues=(f"Unable to read tar.gz archive: {exc}",),
+            summary="Unreadable (corrupt or inaccessible tar.gz archive)",
+        )
+
+    if unsafe_member:
+        return BackupVerificationResult(
+            backup_path=path_str,
+            backup_name=name,
+            state=BackupVerificationState.UNREADABLE,
+            size_bytes=size_bytes,
+            issues=(unsafe_member,),
+            summary=f"Unreadable ({unsafe_member})",
+        )
+
+    if not has_level:
+        issues.append("level.dat missing or empty in archive")
+    region_count = mca_modern if mca_modern > 0 else mca_classic
+    region_label = (
+        "dimensions/minecraft/overworld/region/"
+        if mca_modern > 0
+        else "region/"
+    )
+    if region_count == 0:
+        issues.append(f"{region_label} contains no non-empty .mca files")
+
+    layout = "full_server_direct" if (has_direct_world or has_props) else "world_only"
+    if not has_props and layout == "world_only":
+        warnings.append("World-only tar.gz archive: server configs excluded.")
+
+    if issues:
+        return BackupVerificationResult(
+            backup_path=path_str,
+            backup_name=name,
+            state=BackupVerificationState.INCOMPLETE,
+            layout_type=layout,
+            size_bytes=size_bytes,
+            level_dat_status="present" if has_level else "missing",
+            region_status=f"{region_count} .mca file(s)",
+            region_file_count=region_count,
+            server_properties_status="present" if has_props else "missing",
+            whitelist_status="present" if has_wl else "missing (optional)",
+            ops_status="present" if has_ops else "missing (optional)",
+            auth_metadata_status="skipped (archive metadata-only)",
+            issues=tuple(issues),
+            warnings=tuple(warnings),
+            summary="Incomplete tar.gz archive: " + "; ".join(issues),
+        )
+
+    return BackupVerificationResult(
+        backup_path=path_str,
+        backup_name=name,
+        state=BackupVerificationState.VERIFIED_STRUCTURE,
+        layout_type=layout,
+        size_bytes=size_bytes,
+        level_dat_status="present (archive)",
+        region_status=f"present ({region_count} .mca file(s) in {region_label})",
+        region_file_count=region_count,
+        server_properties_status="present (archive)" if has_props else "n/a (world-only)",
+        whitelist_status="present (archive)" if has_wl else "missing (optional)",
+        ops_status="present (archive)" if has_ops else "missing (optional)",
+        auth_metadata_status="excluded by policy",
+        warnings=tuple(warnings),
+        summary=(
+            f"Verified tar.gz archive (level.dat and {region_count} .mca file(s) in {region_label}; "
+            "metadata-only inspection)."
+        ),
+    )
+
+
 def verify_backup_snapshot(
     snapshot_dir: Path,
     backup_name: str | None = None,
     size_bytes: int | None = None,
 ) -> BackupVerificationResult:
-    """Perform read-only structural verification of a backup snapshot directory."""
+    """Perform read-only structural verification of a backup snapshot directory or .tar.gz archive."""
     name = backup_name or snapshot_dir.name
     path_str = str(snapshot_dir)
 
@@ -524,6 +650,9 @@ def verify_backup_snapshot(
             issues=("Snapshot root itself is a symlink; refused for safety.",),
             summary="Unreadable (suspicious symlink root)",
         )
+
+    if stat.S_ISREG(lst.st_mode) and snapshot_dir.name.endswith(".tar.gz"):
+        return _verify_tar_gz_snapshot(snapshot_dir, name, size_bytes)
 
     if not stat.S_ISDIR(lst.st_mode) or not os.access(snapshot_dir, os.R_OK | os.X_OK):
         return BackupVerificationResult(
@@ -688,6 +817,16 @@ def build_manual_recovery_instructions(
     """Generate safe non-destructive manual CLI recovery steps for the owner."""
     if entry is None:
         return "Select a backup snapshot to view manual recovery steps."
+
+    if entry.path.endswith(".tar.gz"):
+        dest_q = shlex.quote(str(target_dir))
+        arc_q = shlex.quote(entry.path)
+        return (
+            "# Manual non-destructive tar.gz recovery (run only while server is stopped)\n"
+            f"mv -T -- {dest_q} {shlex.quote(f'{target_dir}.pre-restore-manual')}\n"
+            f"mkdir -p -- {dest_q}\n"
+            f"tar -xzf {arc_q} -C {dest_q}\n"
+        )
 
     if verification and verification.layout_type == "full_server_nested":
         src_raw = f"{entry.path}/server"

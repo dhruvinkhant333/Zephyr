@@ -134,4 +134,5 @@ class NetworkStatus:
     firewall_state: str = "unavailable"
     firewall_zone_summary: str = ""
     firewall_open_ports: tuple[str, ...] = field(default_factory=tuple)
+    privacy_mode: bool = False
     error: str = ""

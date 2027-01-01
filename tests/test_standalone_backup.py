@@ -274,3 +274,220 @@ def test_app_settings_standalone_backup_retention_defaults_and_validation(tmp_pa
     assert window.standalone_backup_service.retention_count == 0
     assert settings_mgr.current.standalone_backup_retention == 0
     window.close()
+
+
+def test_world_only_scope_custom_excludes_and_tar_gz_lifecycle(tmp_path):
+    import tarfile
+    from zephyr.core.backup import discover_backup_entries
+    from zephyr.core.backup_verify import verify_backup_snapshot
+    from zephyr.core.safe_restore import execute_safe_restore
+    from zephyr.models.backup_status import BackupVerificationState
+
+    _app = QApplication.instance() or QApplication([])
+    srv = tmp_path / "mc-srv"
+    (srv / "world" / "region").mkdir(parents=True)
+    (srv / "world" / "level.dat").write_bytes(b"level-data")
+    (srv / "world" / "region" / "r.0.0.mca").write_bytes(b"region-bytes")
+    (srv / "libraries").mkdir()
+    (srv / "libraries" / "heavy.jar").write_bytes(b"x" * 2048)
+    (srv / "versions").mkdir()
+    (srv / "versions" / "mc.jar").write_bytes(b"y" * 2048)
+    (srv / "cache").mkdir()
+    (srv / "cache" / "tmp.bin").write_bytes(b"z" * 1024)
+    (srv / "logs").mkdir()
+    (srv / "logs" / "latest.log").write_text("info\n", encoding="utf-8")
+    (srv / "crash-reports").mkdir()
+    (srv / "crash-reports" / "c.txt").write_text("crash\n", encoding="utf-8")
+    (srv / "mods").mkdir()
+    (srv / "mods" / "extra.jar").write_bytes(b"mod")
+    (srv / "server.properties").write_text("server-port=25565\n", encoding="utf-8")
+    (srv / "whitelist.json").write_text("[]\n", encoding="utf-8")
+    (srv / "ops.json").write_text("[]\n", encoding="utf-8")
+    (srv / "banned-players.json").write_text("[]\n", encoding="utf-8")
+    (srv / "banned-ips.json").write_text("[]\n", encoding="utf-8")
+    (srv / "offline-utils-auth.json").write_text('{"secret":"nope"}', encoding="utf-8")
+
+    backups_root = tmp_path / "backups"
+    prof = ServerProfile(
+        profile_id="world-only",
+        name="World Only",
+        server_dir=str(srv),
+        backup_dir=str(backups_root),
+        runner_mode="managed_process",
+        port=25565,
+    )
+
+    # 1. world_only directory snapshot skips libraries/versions/cache/logs/mods/secrets
+    svc = StandaloneBackupService(
+        available_bytes_fn=lambda _p: 50 * 1024 ** 3,
+        backup_scope="world_only",
+        backup_exclude_patterns="logs,cache,libraries,versions,crash-reports",
+        backup_compression="reflink",
+    )
+    results: list[StandaloneBackupResult] = []
+    svc.backup_finished.connect(results.append)
+    assert svc.trigger_backup(
+        prof, server_running=False, port_listening=False, timestamp="20270101-100000"
+    ) is True
+    assert _wait_until(lambda: len(results) == 1)
+    assert results[-1].success is True
+
+    snap_dir = backups_root / "20270101-100000"
+    assert (snap_dir / "world" / "level.dat").is_file()
+    assert (snap_dir / "server.properties").is_file()
+    assert (snap_dir / "whitelist.json").is_file()
+    assert (snap_dir / "ops.json").is_file()
+    assert (snap_dir / "banned-players.json").is_file()
+    assert (snap_dir / "banned-ips.json").is_file()
+    for skipped in ("libraries", "versions", "cache", "logs", "crash-reports", "mods", "offline-utils-auth.json"):
+        assert not (snap_dir / skipped).exists()
+
+    # 2. tar_gz archive snapshot discovered, verified, and safely restorable
+    svc.set_options(backup_compression="tar_gz", backup_scope="world_only")
+    assert svc.trigger_backup(
+        prof, server_running=False, port_listening=False, timestamp="20270101-110000"
+    ) is True
+    assert _wait_until(lambda: len(results) == 2)
+    assert results[-1].success is True
+    arc = backups_root / "20270101-110000.tar.gz"
+    assert arc.is_file()
+
+    with tarfile.open(arc, "r:gz") as tf:
+        names = tf.getnames()
+    assert "world/level.dat" in names
+    assert "server.properties" in names
+    assert all("libraries" not in n and "offline-utils-auth.json" not in n for n in names)
+
+    discovered = discover_backup_entries(backups_root)
+    arc_entries = [e for e in discovered if e.name == "20270101-110000.tar.gz"]
+    assert len(arc_entries) == 1
+    assert arc_entries[0].size_bytes == arc.stat().st_size
+
+    ver = verify_backup_snapshot(arc)
+    assert ver.state == BackupVerificationState.VERIFIED_STRUCTURE
+
+    # Safe restore extracts .tar.gz while preserving safety copy
+    restore_target = tmp_path / "restore-srv"
+    restore_target.mkdir()
+    (restore_target / "old.txt").write_text("old", encoding="utf-8")
+    restore_res = execute_safe_restore(
+        snapshot_path=arc,
+        target_dir=restore_target,
+        backup_root=backups_root,
+        is_running=False,
+        port_listening=False,
+        available_bytes_fn=lambda _p: 50 * 1024 ** 3,
+        timestamp="20270101-120000",
+    )
+    assert restore_res.success is True
+    assert (restore_target / "world" / "level.dat").is_file()
+    assert (tmp_path / "restore-srv.pre-restore-20270101-120000" / "old.txt").is_file()
+    svc.cleanup()
+
+
+def test_backup_max_storage_gib_prunes_oldest_and_protects_newest(tmp_path, monkeypatch):
+    from zephyr.core import standalone_backup as sb
+
+    backup_root = tmp_path / "backups"
+    backup_root.mkdir()
+    s1 = backup_root / "20270101-010000"
+    s2 = backup_root / "20270101-020000"
+    s3 = backup_root / "20270101-030000"
+    for d in (s1, s2, s3):
+        d.mkdir()
+
+    # Fake each snapshot as 1 GiB -> total 3 GiB, cap 2 GiB -> oldest (s1) pruned
+    one_gib = 1024 ** 3
+    monkeypatch.setattr(sb, "_snapshot_size_bytes", lambda _p: one_gib)
+
+    pruned = prune_old_standalone_snapshots(
+        backup_root,
+        keep_count=0,  # count unlimited, cap-only pruning
+        protected_path=s3,
+        max_storage_gib=2,
+    )
+    assert pruned == ("20270101-010000",)
+    assert not s1.exists()
+    assert s2.is_dir()
+    assert s3.is_dir()
+
+    # Even if cap is 1 GiB and newest alone exceeds it, protected_path is NEVER deleted
+    monkeypatch.setattr(sb, "_snapshot_size_bytes", lambda _p: 2 * one_gib)
+    pruned2 = prune_old_standalone_snapshots(
+        backup_root,
+        keep_count=0,
+        protected_path=s3,
+        max_storage_gib=1,
+    )
+    assert pruned2 == ("20270101-020000",)
+    assert not s2.exists()
+    assert s3.is_dir()
+
+
+def test_delete_backup_snapshot_rejects_traversal_and_symlink_escape(tmp_path):
+    from zephyr.core.standalone_backup import delete_backup_snapshot
+
+    backup_root = tmp_path / "backups"
+    backup_root.mkdir()
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("safe", encoding="utf-8")
+
+    # 1. Traversal outside backup_root refused
+    ok, msg = delete_backup_snapshot(backup_root / ".." / "outside", backup_root)
+    assert ok is False
+    assert outside_dir.is_dir()
+
+    # 2. Direct symlink escape refused
+    sym_snap = backup_root / "20270101-010000"
+    sym_snap.symlink_to(outside_dir)
+    ok, msg = delete_backup_snapshot(sym_snap, backup_root)
+    assert ok is False
+    assert "symlink" in msg.lower()
+    assert (outside_dir / "keep.txt").is_file()
+
+    # 3. Deleting backup_root itself refused
+    ok, _msg = delete_backup_snapshot(backup_root, backup_root)
+    assert ok is False
+    assert backup_root.is_dir()
+
+    # 4. Non-archive regular file refused
+    plain_file = backup_root / "notes.txt"
+    plain_file.write_text("keep", encoding="utf-8")
+    ok, _msg = delete_backup_snapshot(plain_file, backup_root)
+    assert ok is False
+    assert plain_file.is_file()
+
+    # 5. Legitimate snapshot directory and .tar.gz archive succeed
+    valid_dir = backup_root / "20270101-020000"
+    valid_dir.mkdir()
+    ok, _msg = delete_backup_snapshot(valid_dir, backup_root)
+    assert ok is True
+    assert not valid_dir.exists()
+
+    valid_tar = backup_root / "20270101-030000.tar.gz"
+    valid_tar.write_bytes(b"fake")
+    ok, _msg = delete_backup_snapshot(valid_tar, backup_root)
+    assert ok is True
+    assert not valid_tar.exists()
+
+
+def test_app_settings_custom_backup_and_privacy_defaults():
+    defaults = AppSettings.from_mapping({})
+    assert defaults.backup_scope == "full_server"
+    assert defaults.backup_compression == "reflink"
+    assert defaults.backup_max_storage_gib == 0
+    assert defaults.privacy_mode_enabled is False
+
+    custom = AppSettings.from_mapping({
+        "backup_scope": "world_only",
+        "backup_compression": "tar_gz",
+        "backup_exclude_patterns": "logs, ../bad, cache, logs, a/b",
+        "backup_max_storage_gib": 999,
+        "privacy_mode_enabled": True,
+    })
+    assert custom.backup_scope == "world_only"
+    assert custom.backup_compression == "tar_gz"
+    assert custom.backup_exclude_patterns == "logs,cache"
+    assert custom.backup_max_storage_gib == 500
+    assert custom.privacy_mode_enabled is True

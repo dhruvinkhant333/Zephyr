@@ -59,6 +59,7 @@ from zephyr.core.server_creator import ServerCreationService
 from zephyr.core.standalone_backup import (
     StandaloneBackupService,
     default_standalone_backup_root,
+    delete_backup_snapshot,
 )
 from zephyr.core.server_diagnostics import ServerDiagnosticsService
 from zephyr.core.session_automation import (
@@ -213,7 +214,9 @@ class MainWindow(QMainWindow):
         if not active_profile.backup_dir:
             self.storage_service.set_paths(self._server_dir, "")
         self.network_service = NetworkService(
-            parent=self, minecraft_port=active_profile.port
+            parent=self,
+            minecraft_port=active_profile.port,
+            privacy_mode=self._settings.privacy_mode_enabled,
         )
         self.server_diagnostics = ServerDiagnosticsService(self)
         self.player_service = PlayerInventoryService(
@@ -250,6 +253,10 @@ class MainWindow(QMainWindow):
         self.standalone_backup_service = StandaloneBackupService(
             parent=self,
             retention_count=self._settings.standalone_backup_retention,
+            backup_scope=self._settings.backup_scope,
+            backup_exclude_patterns=self._settings.backup_exclude_patterns,
+            backup_max_storage_gib=self._settings.backup_max_storage_gib,
+            backup_compression=self._settings.backup_compression,
         )
         self.safe_restore_service = SafeRestoreService(parent=self)
         self.auto_wake_service = AutoWakeProxyService(
@@ -508,6 +515,7 @@ class MainWindow(QMainWindow):
         self.backups_page.verify_requested.connect(self._verify_backups)
         self.backups_page.backup_now_requested.connect(self._on_backup_now_requested)
         self.backups_page.restore_requested.connect(self._on_restore_requested)
+        self.backups_page.delete_requested.connect(self._on_delete_backup_requested)
         self.restore_page.refresh_requested.connect(self._refresh_backups)
         self.restore_page.restore_requested.connect(self._on_restore_requested)
         self.storage_page.refresh_requested.connect(self.storage_service.refresh)
@@ -972,6 +980,11 @@ class MainWindow(QMainWindow):
             )
 
     def _on_start_tunnel_requested(self) -> None:
+        if self._settings.privacy_mode_enabled:
+            self.show_error(
+                "Strict Privacy Mode is enabled. Turn off Privacy Mode in Settings before starting an external tunnel."
+            )
+            return
         self.tunnel_service.start_tunnel(
             self._active_profile.profile_id,
             server_config=self._server_config,
@@ -1047,6 +1060,7 @@ class MainWindow(QMainWindow):
             self.console_page.set_server_active(running)
 
     def _on_standalone_backup_finished(self, result: StandaloneBackupResult) -> None:
+        self._update_backup_now_button()
         if result.success:
             self.statusBar().showMessage(result.message)
             self.overview_page.set_operation_feedback(result.message, "success")
@@ -1085,6 +1099,12 @@ class MainWindow(QMainWindow):
             self.backups_page.set_backup_mode(
                 standalone=standalone,
                 retention_count=self._settings.standalone_backup_retention,
+            )
+            self.backups_page.set_backup_policy_summary(
+                scope=self._settings.backup_scope,
+                compression=self._settings.backup_compression,
+                retention_count=self._settings.standalone_backup_retention,
+                max_storage_gib=self._settings.backup_max_storage_gib,
             )
         if hasattr(self, "overview_page"):
             self.overview_page.set_backup_mode(standalone=standalone)
@@ -1125,8 +1145,52 @@ class MainWindow(QMainWindow):
         if hasattr(self, "backups_page"):
             allowed, reason = self._can_restore_now()
             self.backups_page.set_restore_allowed(allowed, reason)
+            backup_running = (
+                hasattr(self, "standalone_backup_service")
+                and self.standalone_backup_service.is_running
+            )
+            if restore_running:
+                self.backups_page.set_delete_allowed(
+                    False, "Wait for the current safe restore to finish."
+                )
+            elif backup_running:
+                self.backups_page.set_delete_allowed(
+                    False, "Wait for the current backup to finish."
+                )
+            else:
+                self.backups_page.set_delete_allowed(True)
         if hasattr(self, "restore_page"):
             self.restore_page.set_restore_in_progress(restore_running)
+
+    def _on_delete_backup_requested(self, snapshot_path: str) -> None:
+        if hasattr(self, "safe_restore_service") and self.safe_restore_service.is_running:
+            self.show_error("Wait for the current safe restore to finish before deleting snapshots.")
+            return
+        if (
+            hasattr(self, "standalone_backup_service")
+            and self.standalone_backup_service.is_running
+        ):
+            self.show_error("Wait for the current backup to finish before deleting snapshots.")
+            return
+        snap_name = Path(snapshot_path).name or snapshot_path
+        answer = QMessageBox.question(
+            self,
+            "Confirm Delete Snapshot",
+            f"Permanently delete backup snapshot '{snap_name}'?\n\n"
+            "This cannot be undone and frees disk space inside the backup folder.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        backup_root = self._effective_backup_root()
+        ok, message = delete_backup_snapshot(snapshot_path, backup_root)
+        if ok:
+            self.statusBar().showMessage(message)
+            self.overview_page.set_operation_feedback(message, "success")
+            self._refresh_heavy_scans()
+        else:
+            self.show_error(message)
 
     def _on_restore_requested(self, snapshot_path: str) -> None:
         allowed, reason = self._can_restore_now()
@@ -1267,6 +1331,7 @@ class MainWindow(QMainWindow):
                 server_running=(self._server_active is True),
                 port_listening=port_listening,
             )
+            self._update_backup_now_button()
 
     def _maybe_trigger_backup_on_stop(self) -> None:
         if not hasattr(self, "backup_on_stop"):
@@ -2134,9 +2199,29 @@ class MainWindow(QMainWindow):
         if not settings.backup_on_stop_enabled and hasattr(self, "backup_on_stop"):
             self.backup_on_stop.cancel()
         if hasattr(self, "standalone_backup_service"):
-            self.standalone_backup_service.set_retention_count(
-                settings.standalone_backup_retention
+            self.standalone_backup_service.set_options(
+                retention_count=settings.standalone_backup_retention,
+                backup_scope=settings.backup_scope,
+                backup_exclude_patterns=settings.backup_exclude_patterns,
+                backup_max_storage_gib=settings.backup_max_storage_gib,
+                backup_compression=settings.backup_compression,
             )
+        prev_privacy = (
+            self.network_service.privacy_mode
+            if hasattr(self, "network_service")
+            else None
+        )
+        if hasattr(self, "network_service"):
+            self.network_service.set_privacy_mode(settings.privacy_mode_enabled)
+        if hasattr(self, "overview_page"):
+            self.overview_page.set_privacy_mode(settings.privacy_mode_enabled)
+        if (
+            prev_privacy is not None
+            and prev_privacy != settings.privacy_mode_enabled
+            and self._auto_start
+            and hasattr(self, "network_service")
+        ):
+            self.network_service.refresh()
         self._sync_backup_mode_ui()
         self._sync_keep_awake()
         self._sync_auto_wake()

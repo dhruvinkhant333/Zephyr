@@ -303,6 +303,55 @@ def assess_remote_access(
                 f"Tailscale Serve exposes an alternate port forwarding to 127.0.0.1:{mc_port}."
             )
 
+    if network.privacy_mode:
+        if dangerous_bind_detected:
+            state = RemoteAccessState.POTENTIAL_LAN_EXPOSURE
+            state_label = "Potential LAN Exposure"
+            severity = "danger" if dangerous_live else "warning"
+            headline = (
+                f"Non-loopback bind detected ({', '.join(dangerous_live)})"
+                if dangerous_live
+                else "Wildcard bind configured in server.properties"
+            )
+            explanation = (
+                "Strict Privacy Mode is active (Tailscale checks disabled), "
+                f"but port {mc_port} is not restricted to 127.0.0.1."
+            )
+        else:
+            state = RemoteAccessState.LOCAL_ONLY
+            state_label = "Privacy Mode"
+            severity = "neutral"
+            headline = "Disabled (Privacy Mode)"
+            explanation = (
+                "Strict Privacy Mode is enabled. Tailscale checks are disabled and "
+                "Tailnet addresses are hidden; only local connections are shown."
+            )
+        return RemoteAccessAssessment(
+            state=state,
+            state_label=state_label,
+            severity=severity,
+            headline=headline,
+            explanation=explanation,
+            local_listener_status=local_listener_status,
+            local_bind_posture=local_bind_posture,
+            is_localhost_only=is_localhost_only,
+            dangerous_bind_detected=dangerous_bind_detected,
+            dangerous_bind_addresses=dangerous_bind_addresses,
+            serve_forwarding_status="Disabled (Privacy Mode)",
+            tailnet_endpoint="",
+            tailnet_endpoint_ips=(),
+            tailnet_availability="Disabled (Privacy Mode)",
+            online_peer_count=0,
+            total_peer_count=0,
+            public_exposure_detected=False,
+            public_exposure_status="Disabled (Privacy Mode)",
+            lan_exposure_risk=dangerous_bind_detected,
+            firewall_posture="Skipped (Privacy Mode)",
+            backup_guard_note=backup_guard_note,
+            diagnostic_notes=(),
+            is_tested_reachable=False,
+        )
+
     # Classify state in strict security-first priority order.
     incomplete_serve = (
         network.tailscale_installed

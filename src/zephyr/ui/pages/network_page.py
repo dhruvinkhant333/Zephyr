@@ -61,6 +61,12 @@ class NetworkPage(BasePage):
         self.auth_banner.hide()
         self.page_layout.addWidget(self.auth_banner)
 
+        self.privacy_note_banner = InfoBanner(
+            "Zephyr never starts, stops, or modifies Tailscale — it only reads status when Strict Privacy Mode is off.",
+            "info",
+        )
+        self.page_layout.addWidget(self.privacy_note_banner)
+
         self.remote_badge = StatusBadge("Checking", "neutral")
         self.remote_card = Card("REMOTE ACCESS POSTURE", accessory=self.remote_badge)
 
@@ -224,107 +230,135 @@ class NetworkPage(BasePage):
         else:
             self.exposure_banner.hide()
 
-        self._current_endpoint = assessment.tailnet_endpoint
-        self.copy_endpoint_button.setText("Copy Tailnet Address")
-        if assessment.tailnet_endpoint:
-            endpoint_display = (
-                "  ·  ".join(assessment.tailnet_endpoint_ips)
-                or assessment.tailnet_endpoint
-            )
-            self.remote_kv.set_value("endpoint", endpoint_display)
-            self.copy_endpoint_button.setEnabled(True)
-            self.copy_endpoint_button.show()
-        else:
+        if net.privacy_mode:
             self.copy_endpoint_button.setEnabled(False)
             self.copy_endpoint_button.hide()
-            if assessment.state == RemoteAccessState.LOCAL_ONLY:
-                self.remote_kv.set_value(
-                    "endpoint", "Not exposed (Serve not configured)"
-                )
-            else:
-                self.remote_kv.set_value("endpoint", "Unavailable")
-
-        self.remote_kv.set_value("peers", assessment.tailnet_availability or "—")
-        if assessment.tailnet_endpoint:
-            self.remote_kv.set_value(
-                "verification",
-                "Configuration & listener evidence only (not live-tested)",
-            )
-        elif assessment.state == RemoteAccessState.LOCAL_ONLY:
-            self.remote_kv.set_value(
-                "verification",
-                "Local loopback verified via ss; Serve inactive",
-            )
-        else:
-            self.remote_kv.set_value(
-                "verification",
-                "Read-only local inspection",
-            )
-
-        self.remote_kv.set_value("public", assessment.public_exposure_status)
-        self.remote_kv.set_value("backup", assessment.backup_guard_note or "—")
-
-        if not net.tailscale_installed:
-            self.ts_badge.set_state(
-                "Unavailable" if net.tailscale_check_failed else "Not Installed",
-                "warning",
-            )
-        elif net.tailscale_running:
-            self.ts_badge.set_state("Running", "success")
-        else:
-            self.ts_badge.set_state(net.backend_state or "Stopped", "warning")
-
-        self.ts_kv.set_value(
-            "installed",
-            "Check failed"
-            if net.tailscale_check_failed and not net.tailscale_installed
-            else ("Yes" if net.tailscale_installed else "No"),
-        )
-        self.ts_kv.set_value("version", net.tailscale_version or "unavailable")
-        self.ts_kv.set_value("state", net.backend_state or "unknown")
-        if net.online is True:
-            self.ts_kv.set_value("online", "Online")
-        elif net.online is False:
-            self.ts_kv.set_value("online", "Offline")
-        else:
-            self.ts_kv.set_value("online", "—")
-
-        host_os = f" ({net.self_os})" if net.self_os else ""
-        self.ts_kv.set_value(
-            "hostname", f"{net.self_hostname}{host_os}" if net.self_hostname else "—"
-        )
-        self.ts_kv.set_value("dns", net.self_dns_name or "—")
-        self.ts_kv.set_value(
-            "ips", ", ".join(net.tailscale_ips) if net.tailscale_ips else "—"
-        )
-        self.ts_kv.set_value("relay", net.relay or "—")
-        self.ts_kv.set_value("serve", assessment.serve_forwarding_status)
-
-        all_eps = net.serve_status.tcp_endpoints + net.serve_status.web_endpoints
-        if all_eps:
-            self.serve_table.setRowCount(len(all_eps))
-            for row, ep in enumerate(all_eps):
-                self.serve_table.setItem(row, 0, QTableWidgetItem(ep.protocol.upper()))
-                port_text = (
-                    str(ep.listen_port)
-                    if ep.listen_port is not None
-                    else (ep.host_port or "—")
-                )
-                self.serve_table.setItem(row, 1, QTableWidgetItem(port_text))
-                self.serve_table.setItem(
-                    row,
-                    2,
-                    QTableWidgetItem(ep.backend_target or "Missing target"),
-                )
-                self.serve_table.setItem(
-                    row,
-                    3,
-                    QTableWidgetItem("ENABLED" if ep.funnel_enabled else "Disabled"),
-                )
-            self.serve_table.show()
-        else:
+            self._current_endpoint = ""
+            self.remote_kv.set_value("endpoint", "Disabled (Privacy Mode)")
+            self.remote_kv.set_value("peers", "Disabled (Privacy Mode)")
+            self.remote_kv.set_value("verification", "Strict Privacy Mode (local port check only)")
+            self.remote_kv.set_value("public", "Disabled (Privacy Mode)")
+            self.ts_badge.set_state("Disabled (Privacy Mode)", "neutral")
+            self.ts_kv.set_value("installed", "Disabled (Privacy Mode)")
+            self.ts_kv.set_value("version", "Disabled (Privacy Mode)")
+            self.ts_kv.set_value("state", "Disabled (Privacy Mode)")
+            self.ts_kv.set_value("online", "Disabled (Privacy Mode)")
+            self.ts_kv.set_value("hostname", "Hidden (Privacy Mode)")
+            self.ts_kv.set_value("dns", "Hidden (Privacy Mode)")
+            self.ts_kv.set_value("ips", "Hidden (Privacy Mode)")
+            self.ts_kv.set_value("relay", "Hidden (Privacy Mode)")
+            self.ts_kv.set_value("serve", "Disabled (Privacy Mode)")
             self.serve_table.setRowCount(0)
             self.serve_table.hide()
+            self.peers_table.setRowCount(0)
+            self.peers_table.hide()
+            self.peers_empty_label.setText("Tailnet device listing is disabled in Strict Privacy Mode.")
+            self.peers_empty_label.show()
+        else:
+            self.peers_empty_label.setText(
+                "No other devices are currently joined to this tailnet."
+            )
+            self._current_endpoint = assessment.tailnet_endpoint
+            self.copy_endpoint_button.setText("Copy Tailnet Address")
+            if assessment.tailnet_endpoint:
+                endpoint_display = (
+                    "  ·  ".join(assessment.tailnet_endpoint_ips)
+                    or assessment.tailnet_endpoint
+                )
+                self.remote_kv.set_value("endpoint", endpoint_display)
+                self.copy_endpoint_button.setEnabled(True)
+                self.copy_endpoint_button.show()
+            else:
+                self.copy_endpoint_button.setEnabled(False)
+                self.copy_endpoint_button.hide()
+                if assessment.state == RemoteAccessState.LOCAL_ONLY:
+                    self.remote_kv.set_value(
+                        "endpoint", "Not exposed (Serve not configured)"
+                    )
+                else:
+                    self.remote_kv.set_value("endpoint", "Unavailable")
+
+            self.remote_kv.set_value("peers", assessment.tailnet_availability or "—")
+            if assessment.tailnet_endpoint:
+                self.remote_kv.set_value(
+                    "verification",
+                    "Configuration & listener evidence only (not live-tested)",
+                )
+            elif assessment.state == RemoteAccessState.LOCAL_ONLY:
+                self.remote_kv.set_value(
+                    "verification",
+                    "Local loopback verified via ss; Serve inactive",
+                )
+            else:
+                self.remote_kv.set_value(
+                    "verification",
+                    "Read-only local inspection",
+                )
+
+            self.remote_kv.set_value("public", assessment.public_exposure_status)
+            self.remote_kv.set_value("backup", assessment.backup_guard_note or "—")
+
+            if not net.tailscale_installed:
+                self.ts_badge.set_state(
+                    "Unavailable" if net.tailscale_check_failed else "Not Installed",
+                    "warning",
+                )
+            elif net.tailscale_running:
+                self.ts_badge.set_state("Running", "success")
+            else:
+                self.ts_badge.set_state(net.backend_state or "Stopped", "warning")
+
+            self.ts_kv.set_value(
+                "installed",
+                "Check failed"
+                if net.tailscale_check_failed and not net.tailscale_installed
+                else ("Yes" if net.tailscale_installed else "No"),
+            )
+            self.ts_kv.set_value("version", net.tailscale_version or "unavailable")
+            self.ts_kv.set_value("state", net.backend_state or "unknown")
+            if net.online is True:
+                self.ts_kv.set_value("online", "Online")
+            elif net.online is False:
+                self.ts_kv.set_value("online", "Offline")
+            else:
+                self.ts_kv.set_value("online", "—")
+
+            host_os = f" ({net.self_os})" if net.self_os else ""
+            self.ts_kv.set_value(
+                "hostname", f"{net.self_hostname}{host_os}" if net.self_hostname else "—"
+            )
+            self.ts_kv.set_value("dns", net.self_dns_name or "—")
+            self.ts_kv.set_value(
+                "ips", ", ".join(net.tailscale_ips) if net.tailscale_ips else "—"
+            )
+            self.ts_kv.set_value("relay", net.relay or "—")
+            self.ts_kv.set_value("serve", assessment.serve_forwarding_status)
+
+            all_eps = net.serve_status.tcp_endpoints + net.serve_status.web_endpoints
+            if all_eps:
+                self.serve_table.setRowCount(len(all_eps))
+                for row, ep in enumerate(all_eps):
+                    self.serve_table.setItem(row, 0, QTableWidgetItem(ep.protocol.upper()))
+                    port_text = (
+                        str(ep.listen_port)
+                        if ep.listen_port is not None
+                        else (ep.host_port or "—")
+                    )
+                    self.serve_table.setItem(row, 1, QTableWidgetItem(port_text))
+                    self.serve_table.setItem(
+                        row,
+                        2,
+                        QTableWidgetItem(ep.backend_target or "Missing target"),
+                    )
+                    self.serve_table.setItem(
+                        row,
+                        3,
+                        QTableWidgetItem("ENABLED" if ep.funnel_enabled else "Disabled"),
+                    )
+                self.serve_table.show()
+            else:
+                self.serve_table.setRowCount(0)
+                self.serve_table.hide()
 
         if net.server_listening is True:
             badge_tone = "danger" if assessment.dangerous_bind_detected else "success"
@@ -378,6 +412,12 @@ class NetworkPage(BasePage):
             if assessment.diagnostic_notes
             else "No issues reported",
         )
+
+        if net.privacy_mode:
+            self.peers_table.setRowCount(0)
+            self.peers_table.hide()
+            self.peers_empty_label.show()
+            return
 
         self.peers_table.setRowCount(len(net.peers))
         if not net.peers:

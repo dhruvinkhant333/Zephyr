@@ -125,6 +125,13 @@ class GuidePage(BasePage):
                 "the Friends-Only whitelist is enabled."
             )
         )
+        self.friends_card.body_layout.addWidget(
+            _muted_label(
+                "Privacy note: Zephyr never starts, stops, or modifies Tailscale — it only reads status "
+                "when Strict Privacy Mode is off. Turn on Strict Privacy Mode in Settings to disable "
+                "all Tailscale checks and hide Tailnet addresses."
+            )
+        )
         self.page_layout.addWidget(self.friends_card)
 
         # 4. Backups & Safe Restore

@@ -64,6 +64,7 @@ class BackupsPage(BasePage):
     verify_requested = Signal()
     backup_now_requested = Signal()
     restore_requested = Signal(str)
+    delete_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(
@@ -79,6 +80,8 @@ class BackupsPage(BasePage):
         self._restore_block_reason = (
             "Stop the server and free the port before restoring a snapshot."
         )
+        self._delete_allowed = False
+        self._delete_block_reason = "Select a backup snapshot to delete."
 
         self.backup_now_button = QPushButton("Back Up Now")
         self.backup_now_button.setProperty("variant", "primary")
@@ -98,6 +101,16 @@ class BackupsPage(BasePage):
         )
         self.restore_button.clicked.connect(self._on_restore_clicked)
         self.header.add_action(self.restore_button)
+
+        self.delete_button = QPushButton("Delete Selected...")
+        self.delete_button.setProperty("variant", "danger")
+        self.delete_button.setEnabled(False)
+        self.delete_button.setAccessibleName("Delete selected backup snapshot")
+        self.delete_button.setAccessibleDescription(
+            "Prompt for confirmation and permanently delete the selected snapshot inside the configured backup folder."
+        )
+        self.delete_button.clicked.connect(self._on_delete_clicked)
+        self.header.add_action(self.delete_button)
 
         self.verify_button = QPushButton("Verify Snapshots")
         self.verify_button.setAccessibleName("Verify backup snapshots")
@@ -172,6 +185,7 @@ class BackupsPage(BasePage):
         self.health_kv.add_row("counts", "Retention Breakdown", "—")
         self.health_kv.add_row("range", "Snapshot Span (Oldest → Newest)", "—")
         self.health_kv.add_row("sizes", "Latest / Average Snapshot Size", "—")
+        self.health_kv.add_row("policy", "Backup Policy", "—")
         self.health_card.body_layout.addWidget(self.health_kv)
         self.page_layout.addWidget(self.health_card)
 
@@ -445,6 +459,11 @@ class BackupsPage(BasePage):
         if entry is not None:
             self.restore_requested.emit(entry.path)
 
+    def _on_delete_clicked(self) -> None:
+        entry = self.selected_entry()
+        if entry is not None:
+            self.delete_requested.emit(entry.path)
+
     def _update_restore_button(self) -> None:
         entry = self.selected_entry()
         enabled = self._restore_allowed and entry is not None
@@ -461,6 +480,16 @@ class BackupsPage(BasePage):
                 "Save the current world as a safety copy and restore the selected snapshot."
             )
         self.restore_button.setToolTip(tip)
+
+        del_enabled = self._delete_allowed and entry is not None
+        self.delete_button.setEnabled(del_enabled)
+        if not self._delete_allowed:
+            del_tip = self._delete_block_reason or "Cannot delete while a backup or restore is running."
+        elif entry is None:
+            del_tip = "Select a backup snapshot to delete."
+        else:
+            del_tip = "Permanently delete the selected snapshot to free disk space."
+        self.delete_button.setToolTip(del_tip)
 
     def _on_selection_changed(self) -> None:
         row = self.table.currentRow()
@@ -517,3 +546,29 @@ class BackupsPage(BasePage):
         self._restore_allowed = bool(allowed)
         self._restore_block_reason = reason
         self._update_restore_button()
+
+    def set_delete_allowed(self, allowed: bool, reason: str = "") -> None:
+        self._delete_allowed = bool(allowed)
+        self._delete_block_reason = reason
+        self._update_restore_button()
+
+    def set_backup_policy_summary(
+        self,
+        *,
+        scope: str,
+        compression: str,
+        retention_count: int,
+        max_storage_gib: int,
+    ) -> None:
+        scope_label = "World + Configs" if scope == "world_only" else "Full Server"
+        comp_label = "tar.gz archive" if compression == "tar_gz" else "Reflink copy"
+        ret_label = (
+            f"Keep latest {retention_count}" if retention_count > 0 else "Keep all"
+        )
+        cap_label = (
+            f"Max {max_storage_gib} GiB" if max_storage_gib > 0 else "No storage cap"
+        )
+        self.health_kv.set_value(
+            "policy",
+            f"{scope_label} · {comp_label} · {ret_label} · {cap_label}",
+        )

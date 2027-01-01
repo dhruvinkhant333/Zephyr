@@ -24,8 +24,9 @@ LOW_DISK_THRESHOLD_BYTES = 5 * 1024 ** 3
 def parse_backup_timestamp(
     name: str, fallback_mtime: float
 ) -> tuple[str, float]:
-    """Extract a readable timestamp from a backup directory name or mtime."""
-    match = TIMESTAMP_RE.search(name)
+    """Extract a readable timestamp from a backup directory/archive name or mtime."""
+    clean_name = name.removesuffix(".tar.gz")
+    match = TIMESTAMP_RE.search(clean_name)
     if match:
         stamp = f"{match.group(1)}-{match.group(2)}"
         try:
@@ -72,19 +73,21 @@ def discover_backup_entries(
     backup_root: Path,
     sizes: dict[str, int] | None = None,
 ) -> list[BackupEntry]:
-    """Scan existing backup directories in read-only mode."""
+    """Scan existing backup directories and .tar.gz archives in read-only mode."""
     if not backup_root.is_dir():
         return []
 
     size_map = sizes or {}
     entries: list[BackupEntry] = []
 
-    def add_entry(path: Path, category: str) -> None:
+    def add_entry(path: Path, category: str, *, is_archive: bool = False) -> None:
         try:
-            stat = path.stat()
-            mtime = stat.st_mtime
+            st = path.stat()
+            mtime = st.st_mtime
+            file_size = st.st_size if is_archive else None
         except OSError:
             mtime = 0.0
+            file_size = None
 
         ts_display, sort_ts = parse_backup_timestamp(path.name, mtime)
         key = str(path).rstrip("/")
@@ -95,8 +98,8 @@ def discover_backup_entries(
                 path=str(path),
                 timestamp_display=ts_display,
                 sort_timestamp=sort_ts,
-                size_bytes=size_map.get(key),
-                has_world_level=_has_world_level(path),
+                size_bytes=file_size if is_archive else size_map.get(key),
+                has_world_level=False if is_archive else _has_world_level(path),
             )
         )
 
@@ -109,8 +112,12 @@ def discover_backup_entries(
             except OSError:
                 children = []
             for child in children:
-                if child.is_dir() and not child.name.startswith("."):
+                if child.name.startswith(".") or child.is_symlink():
+                    continue
+                if child.is_dir():
                     add_entry(child, category)
+                elif child.is_file() and child.name.endswith(".tar.gz"):
+                    add_entry(child, category, is_archive=True)
 
     try:
         top_children = sorted(backup_root.iterdir(), key=lambda p: p.name)
@@ -118,12 +125,12 @@ def discover_backup_entries(
         top_children = []
 
     for child in top_children:
-        if (
-            child.is_dir()
-            and not child.name.startswith(".")
-            and child.name != "automated"
-        ):
+        if child.name.startswith(".") or child.is_symlink():
+            continue
+        if child.is_dir() and child.name != "automated":
             add_entry(child, "Manual")
+        elif child.is_file() and child.name.endswith(".tar.gz"):
+            add_entry(child, "Manual", is_archive=True)
 
     entries.sort(key=lambda item: (item.sort_timestamp, item.name), reverse=True)
     return entries
