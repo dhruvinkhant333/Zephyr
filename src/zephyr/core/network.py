@@ -451,12 +451,25 @@ class NetworkService(QObject):
         parent: QObject | None = None,
         *,
         minecraft_port: int = MINECRAFT_PORT,
+        privacy_mode: bool = False,
     ):
         super().__init__(parent)
         self._runner = AsyncCommandRunner(self)
         self._in_flight = False
         self._minecraft_port = MINECRAFT_PORT
+        self._privacy_mode = bool(privacy_mode)
         self.set_minecraft_port(minecraft_port)
+
+    @property
+    def privacy_mode(self) -> bool:
+        return self._privacy_mode
+
+    def set_privacy_mode(self, enabled: bool) -> None:
+        new_mode = bool(enabled)
+        if new_mode != self._privacy_mode:
+            self._runner.terminate_all()
+            self._in_flight = False
+        self._privacy_mode = new_mode
 
     @property
     def minecraft_port(self) -> int:
@@ -479,6 +492,53 @@ class NetworkService(QObject):
             return False
 
         self._in_flight = True
+        if self._privacy_mode:
+            def on_ss_only(ss_res: CommandResult) -> None:
+                self._in_flight = False
+                listening: bool | None = None
+                bind_addrs: tuple[str, ...] = ()
+                if ss_res and ss_res.succeeded:
+                    listening, bind_addrs = parse_ss_listening(ss_res.stdout)
+                self.network_received.emit(
+                    NetworkStatus(
+                        tailscale_installed=False,
+                        tailscale_running=False,
+                        tailscale_version="disabled",
+                        backend_state="privacy_mode",
+                        tun_active=False,
+                        self_hostname="",
+                        self_dns_name="",
+                        self_os="",
+                        tailscale_ips=(),
+                        online=None,
+                        relay="",
+                        peers=(),
+                        server_listening=listening,
+                        server_bind_addresses=bind_addrs,
+                        server_port=self._minecraft_port,
+                        remote_tailscale_reachable=False,
+                        reachability_summary="Disabled (Privacy Mode)",
+                        tailscale_serve_configured=False,
+                        tailscale_serve_summary="Disabled (Privacy Mode)",
+                        serve_status=TailscaleServeStatus(
+                            inspected=False,
+                            configured=False,
+                            summary="Disabled (Privacy Mode)",
+                        ),
+                        tailscale_check_failed=False,
+                        firewall_state="unavailable",
+                        firewall_zone_summary="Skipped (Privacy Mode)",
+                        firewall_open_ports=(),
+                        privacy_mode=True,
+                        error=ss_res.stderr.strip() if (ss_res and not ss_res.succeeded) else "",
+                    )
+                )
+
+            self._runner.run(
+                "ss", ["-H", "-ltn", f"sport = :{self._minecraft_port}"], on_ss_only
+            )
+            return True
+
         pending: dict[str, CommandResult | None] = {
             "version": None,
             "status": None,

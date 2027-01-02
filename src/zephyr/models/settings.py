@@ -23,6 +23,14 @@ VALID_NOTIFICATION_COOLDOWNS = (60, 300, 900, 1800)
 DEFAULT_STANDALONE_BACKUP_RETENTION = 7
 MIN_STANDALONE_BACKUP_RETENTION = 0
 MAX_STANDALONE_BACKUP_RETENTION = 100
+VALID_BACKUP_SCOPES = ("world_only", "full_server")
+DEFAULT_BACKUP_SCOPE = "full_server"
+VALID_BACKUP_COMPRESSIONS = ("reflink", "tar_gz")
+DEFAULT_BACKUP_COMPRESSION = "reflink"
+DEFAULT_BACKUP_EXCLUDE_PATTERNS = "logs,cache,libraries,versions,crash-reports"
+MIN_BACKUP_MAX_STORAGE_GIB = 0
+MAX_BACKUP_MAX_STORAGE_GIB = 500
+DEFAULT_BACKUP_MAX_STORAGE_GIB = 0
 DEFAULT_AUTO_WAKE_COOLDOWN_SECONDS = 30
 MIN_AUTO_WAKE_COOLDOWN_SECONDS = 10
 MAX_AUTO_WAKE_COOLDOWN_SECONDS = 300
@@ -45,6 +53,11 @@ class AppSettings:
     auto_wake_whitelist_only: bool = True
     auto_wake_cooldown_seconds: int = DEFAULT_AUTO_WAKE_COOLDOWN_SECONDS
     standalone_backup_retention: int = DEFAULT_STANDALONE_BACKUP_RETENTION
+    backup_scope: str = DEFAULT_BACKUP_SCOPE
+    backup_exclude_patterns: str = DEFAULT_BACKUP_EXCLUDE_PATTERNS
+    backup_max_storage_gib: int = DEFAULT_BACKUP_MAX_STORAGE_GIB
+    backup_compression: str = DEFAULT_BACKUP_COMPRESSION
+    privacy_mode_enabled: bool = False
     refresh_interval_seconds: int = 5
     log_history_lines: int = 500
     log_auto_follow: bool = True
@@ -186,6 +199,38 @@ class AppSettings:
                 min(raw_wake_cooldown, MAX_AUTO_WAKE_COOLDOWN_SECONDS),
             )
 
+        raw_scope = raw.get("backup_scope", DEFAULT_BACKUP_SCOPE)
+        backup_scope = raw_scope if raw_scope in VALID_BACKUP_SCOPES else DEFAULT_BACKUP_SCOPE
+
+        raw_compression = raw.get("backup_compression", DEFAULT_BACKUP_COMPRESSION)
+        backup_compression = (
+            raw_compression
+            if raw_compression in VALID_BACKUP_COMPRESSIONS
+            else DEFAULT_BACKUP_COMPRESSION
+        )
+
+        raw_excludes = raw.get("backup_exclude_patterns", DEFAULT_BACKUP_EXCLUDE_PATTERNS)
+        if isinstance(raw_excludes, str):
+            clean_parts: list[str] = []
+            for part in raw_excludes.split(","):
+                item = part.strip()
+                if not item or item in {".", ".."} or "/" in item or "\\" in item:
+                    continue
+                if item not in clean_parts:
+                    clean_parts.append(item)
+            backup_exclude_patterns = ",".join(clean_parts[:32])
+        else:
+            backup_exclude_patterns = DEFAULT_BACKUP_EXCLUDE_PATTERNS
+
+        raw_max_gib = raw.get("backup_max_storage_gib", DEFAULT_BACKUP_MAX_STORAGE_GIB)
+        if not isinstance(raw_max_gib, int) or isinstance(raw_max_gib, bool):
+            backup_max_storage_gib = DEFAULT_BACKUP_MAX_STORAGE_GIB
+        else:
+            backup_max_storage_gib = max(
+                MIN_BACKUP_MAX_STORAGE_GIB,
+                min(raw_max_gib, MAX_BACKUP_MAX_STORAGE_GIB),
+            )
+
         return cls(
             theme=theme,
             ui_mode=ui_mode,
@@ -198,6 +243,11 @@ class AppSettings:
             auto_wake_whitelist_only=_bool_pref("auto_wake_whitelist_only", True),
             auto_wake_cooldown_seconds=auto_wake_cooldown,
             standalone_backup_retention=standalone_retention,
+            backup_scope=backup_scope,
+            backup_exclude_patterns=backup_exclude_patterns,
+            backup_max_storage_gib=backup_max_storage_gib,
+            backup_compression=backup_compression,
+            privacy_mode_enabled=_bool_pref("privacy_mode_enabled", False),
             refresh_interval_seconds=refresh,
             log_history_lines=log_lines,
             log_auto_follow=auto_follow,
@@ -232,6 +282,11 @@ class AppSettings:
             "auto_wake_whitelist_only": self.auto_wake_whitelist_only,
             "auto_wake_cooldown_seconds": self.auto_wake_cooldown_seconds,
             "standalone_backup_retention": self.standalone_backup_retention,
+            "backup_scope": self.backup_scope,
+            "backup_exclude_patterns": self.backup_exclude_patterns,
+            "backup_max_storage_gib": self.backup_max_storage_gib,
+            "backup_compression": self.backup_compression,
+            "privacy_mode_enabled": self.privacy_mode_enabled,
             "refresh_interval_seconds": self.refresh_interval_seconds,
             "log_history_lines": self.log_history_lines,
             "log_auto_follow": self.log_auto_follow,

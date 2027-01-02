@@ -118,6 +118,7 @@ class OverviewPage(BasePage):
         self._tunnel_block_reason = ""
         self._active_invite_dialog: InviteFriendsDialog | None = None
         self._advanced_mode = False
+        self._privacy_mode = False
         self._last_readiness = ServerReadiness.UNKNOWN
 
         self.refresh_button = QPushButton("Refresh")
@@ -496,6 +497,15 @@ class OverviewPage(BasePage):
         self.save_world_button.setVisible(show)
         self.save_world_button.setEnabled(show)
 
+    def set_privacy_mode(self, enabled: bool) -> None:
+        self._privacy_mode = bool(enabled)
+        self._refresh_join_address()
+        if self._privacy_mode:
+            self.network_badge.set_state("Privacy Mode", "neutral")
+            self.network_kv.set_value("tailscale", "Disabled (Privacy Mode)")
+            self.network_kv.set_value("ts_ip", "Hidden (Privacy Mode)")
+            self.network_kv.set_value("reachability", "Disabled (Privacy Mode)")
+
     def build_invite_dialog(self) -> InviteFriendsDialog:
         dialog = InviteFriendsDialog(
             join_address=self._join_address,
@@ -504,8 +514,13 @@ class OverviewPage(BasePage):
             whitelist_enabled=self._whitelist_enabled,
             crossplay=self._crossplay,
             tunnel_status=self._tunnel_status,
-            tunnel_allowed=self._tunnel_allowed,
-            tunnel_block_reason=self._tunnel_block_reason,
+            tunnel_allowed=self._tunnel_allowed and not self._privacy_mode,
+            tunnel_block_reason=(
+                "Disabled while Strict Privacy Mode is active."
+                if self._privacy_mode
+                else self._tunnel_block_reason
+            ),
+            privacy_mode=self._privacy_mode,
             simple_mode=not self._advanced_mode,
             parent=self,
         )
@@ -602,6 +617,12 @@ class OverviewPage(BasePage):
         self.join_address_copied.emit(self._join_address)
 
     def _refresh_join_address(self) -> None:
+        if self._privacy_mode:
+            self._join_address = f"127.0.0.1:{self._server_port}"
+            self._join_mode = "Local-Only"
+            self.join_mode_badge.set_state("Privacy Mode", "neutral")
+            self.join_address_label.setText(self._join_address)
+            return
         if (
             self._tunnel_status.state == TunnelState.CONNECTED
             and self._tunnel_status.public_address
@@ -849,13 +870,18 @@ class OverviewPage(BasePage):
         self.operation_banner.set_message(message, tone)
         self.operation_banner.show()
 
-    def set_backup_mode(self, *, standalone: bool) -> None:
+    def set_backup_mode(self, *, standalone: bool, compression: str = "reflink") -> None:
         self._standalone_backup_mode = bool(standalone)
         if self._standalone_backup_mode:
             self.backup_badge.set_state("Standalone", "info")
             self.backup_kv.set_value("timer", "Built-in (no systemd timer)")
             self.backup_kv.set_value("next", "Manual or on-stop")
-            self.backup_kv.set_value("last", "Built-in reflink backups")
+            label = (
+                "Built-in .tar.gz archives"
+                if compression == "tar_gz"
+                else "Built-in reflink backups"
+            )
+            self.backup_kv.set_value("last", label)
 
     def update_backup_timer(self, timer: BackupTimerStatus) -> None:
         if getattr(self, "_standalone_backup_mode", False) and timer.active_state == "unknown":
@@ -943,6 +969,20 @@ class OverviewPage(BasePage):
             short_badges.get(resolved.state, resolved.state_label),
             resolved.severity,
         )
+
+        if net.privacy_mode or self._privacy_mode:
+            self.network_badge.set_state("Privacy Mode", "neutral")
+            self.network_kv.set_value("tailscale", "Disabled (Privacy Mode)")
+            self.network_kv.set_value("ts_ip", "Hidden (Privacy Mode)")
+            if net.server_listening is True:
+                addrs = ", ".join(net.server_bind_addresses) or "listening"
+                self.network_kv.set_value("listener", f"Listening ({addrs})")
+            elif net.server_listening is False:
+                self.network_kv.set_value("listener", "Not listening")
+            else:
+                self.network_kv.set_value("listener", "Unavailable")
+            self.network_kv.set_value("reachability", "Disabled (Privacy Mode)")
+            return
 
         if not net.tailscale_installed:
             self.network_kv.set_value(

@@ -28,6 +28,11 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.3.0" date="2027-01-02">
+      <description>
+        <p>Zephyr v1.3.0: Added custom standalone backup policies (World-Only scope, custom excludes, .tar.gz compression, optional GiB storage cap with oldest-first pruning, and guarded Delete Selected), Strict Privacy Mode (zero Tailscale CLI calls and hidden Tailnet IPs), progressive-disclosure UX de-clutter with CollapsibleSection drawers and contextual page controls, playit.gg Recommended 1-Click Auto-Off + Copy Tailscale ON/OFF command helpers, dynamic standalone backup format copy across Overview and Backups, and docs/FUTURE_ROADMAP.md.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-30">
       <description>
         <p>Zephyr v1.2.0: Fixed managed_process lifecycle/status sync (main_pid int-to-str crash, status bar refresh order, Live Console badge &amp; quick actions, transition double-start guards), added /proc/&lt;pid&gt; telemetry with multi-core CPU normalization and a 30s startup warm-up grace window, fixed PySide6 6.12 teardown SIGBUS and checkbox checkmark rendering, scaled default memory thresholds for high-RAM managed profiles, and added a beginner-friendly in-app User Guide visible in both Simple and Advanced modes.</p>

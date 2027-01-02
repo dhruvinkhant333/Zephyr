@@ -1,9 +1,14 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
     QGridLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
 )
@@ -17,8 +22,21 @@ from zephyr.models.backup_status import (
     BackupVerificationResult,
     BackupVerificationState,
 )
+from zephyr.models.settings import (
+    AppSettings,
+    DEFAULT_BACKUP_COMPRESSION,
+    DEFAULT_BACKUP_EXCLUDE_PATTERNS,
+    DEFAULT_BACKUP_MAX_STORAGE_GIB,
+    DEFAULT_BACKUP_SCOPE,
+    DEFAULT_STANDALONE_BACKUP_RETENTION,
+    MAX_BACKUP_MAX_STORAGE_GIB,
+    MAX_STANDALONE_BACKUP_RETENTION,
+    MIN_BACKUP_MAX_STORAGE_GIB,
+    MIN_STANDALONE_BACKUP_RETENTION,
+)
 from zephyr.ui.components import (
     Card,
+    CollapsibleSection,
     InfoBanner,
     KeyValueGrid,
     MetricTile,
@@ -64,6 +82,8 @@ class BackupsPage(BasePage):
     verify_requested = Signal()
     backup_now_requested = Signal()
     restore_requested = Signal(str)
+    delete_requested = Signal(str)
+    backup_policy_saved = Signal(dict)
 
     def __init__(self, parent=None):
         super().__init__(
@@ -75,10 +95,15 @@ class BackupsPage(BasePage):
         self._entries: tuple[BackupEntry, ...] = ()
         self._verifications: dict[str, BackupVerificationResult] = {}
         self._standalone_mode = False
+        self._advanced_mode = False
+        self._retention_count: int | None = None
+        self._backup_compression: str = DEFAULT_BACKUP_COMPRESSION
         self._restore_allowed = False
         self._restore_block_reason = (
             "Stop the server and free the port before restoring a snapshot."
         )
+        self._delete_allowed = False
+        self._delete_block_reason = "Select a backup snapshot to delete."
 
         self.backup_now_button = QPushButton("Back Up Now")
         self.backup_now_button.setProperty("variant", "primary")
@@ -98,6 +123,16 @@ class BackupsPage(BasePage):
         )
         self.restore_button.clicked.connect(self._on_restore_clicked)
         self.header.add_action(self.restore_button)
+
+        self.delete_button = QPushButton("Delete Selected...")
+        self.delete_button.setProperty("variant", "danger")
+        self.delete_button.setEnabled(False)
+        self.delete_button.setAccessibleName("Delete selected backup snapshot")
+        self.delete_button.setAccessibleDescription(
+            "Prompt for confirmation and permanently delete the selected snapshot inside the configured backup folder."
+        )
+        self.delete_button.clicked.connect(self._on_delete_clicked)
+        self.header.add_action(self.delete_button)
 
         self.verify_button = QPushButton("Verify Snapshots")
         self.verify_button.setAccessibleName("Verify backup snapshots")
@@ -155,7 +190,11 @@ class BackupsPage(BasePage):
         metrics_row = QGridLayout()
         metrics_row.setSpacing(12)
         self.count_tile = MetricTile("BACKUPS FOUND", "—", "Daily, weekly, and manual")
-        self.used_tile = MetricTile("BACKUP FOOTPRINT", "—", "Total size in backup directory")
+        self.used_tile = MetricTile(
+            "BACKUP FOOTPRINT",
+            "—",
+            "Logical/apparent size (actual disk use on Btrfs reflinks/compression may be much smaller)",
+        )
         self.avail_tile = MetricTile("DISK AVAILABLE", "—", "Free space on backup filesystem")
         self.trend_tile = MetricTile("STORAGE TREND", "—", "Average & latest delta")
         metrics_row.addWidget(self.count_tile, 0, 0)
@@ -172,6 +211,7 @@ class BackupsPage(BasePage):
         self.health_kv.add_row("counts", "Retention Breakdown", "—")
         self.health_kv.add_row("range", "Snapshot Span (Oldest → Newest)", "—")
         self.health_kv.add_row("sizes", "Latest / Average Snapshot Size", "—")
+        self.health_kv.add_row("policy", "Backup Policy", "—")
         self.health_card.body_layout.addWidget(self.health_kv)
         self.page_layout.addWidget(self.health_card)
 
@@ -212,11 +252,100 @@ class BackupsPage(BasePage):
         self.inventory_card.body_layout.addWidget(self.table)
         self.page_layout.addWidget(self.inventory_card)
 
-        self.verify_badge = StatusBadge("Select Snapshot", "neutral")
-        self.verify_card = Card(
-            "SNAPSHOT STRUCTURAL VERIFICATION (READ-ONLY)",
-            accessory=self.verify_badge,
+        self.policy_section = CollapsibleSection(
+            "BACKUP SETTINGS & POLICY",
+            badge_text="Full Server · Reflink · Keep 7 · Unlimited",
+            expanded=False,
         )
+        policy_form = QFormLayout()
+        policy_form.setContentsMargins(0, 0, 0, 0)
+        policy_form.setSpacing(10)
+        policy_form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        self.backup_scope_combo = QComboBox()
+        self.backup_scope_combo.setAccessibleName("Backup scope")
+        self.backup_scope_combo.setAccessibleDescription(
+            "Choose whether standalone backups save only worlds and core configs or the full server folder."
+        )
+        self.backup_scope_combo.addItem("Full Server (all files except excludes)", "full_server")
+        self.backup_scope_combo.addItem("World Only (world + core configs)", "world_only")
+
+        self.backup_compression_combo = QComboBox()
+        self.backup_compression_combo.setAccessibleName("Backup format")
+        self.backup_compression_combo.setAccessibleDescription(
+            "Choose fast reflink directory copies or compressed .tar.gz archives to save disk space."
+        )
+        self.backup_compression_combo.addItem("Fast Copy (Reflink)", "reflink")
+        self.backup_compression_combo.addItem("Compressed (.tar.gz)", "tar_gz")
+
+        self.standalone_retention_spin = QSpinBox()
+        self.standalone_retention_spin.setRange(
+            MIN_STANDALONE_BACKUP_RETENTION,
+            MAX_STANDALONE_BACKUP_RETENTION,
+        )
+        self.standalone_retention_spin.setValue(DEFAULT_STANDALONE_BACKUP_RETENTION)
+        self.standalone_retention_spin.setSpecialValueText("Keep all (disabled)")
+        self.standalone_retention_spin.setSuffix(" snapshots")
+        self.standalone_retention_spin.setAccessibleName("Keep snapshots count")
+        self.standalone_retention_spin.setAccessibleDescription(
+            "Maximum number of timestamped standalone backup snapshots to keep (0 keeps all)."
+        )
+
+        self.backup_max_storage_spin = QSpinBox()
+        self.backup_max_storage_spin.setRange(
+            MIN_BACKUP_MAX_STORAGE_GIB,
+            MAX_BACKUP_MAX_STORAGE_GIB,
+        )
+        self.backup_max_storage_spin.setValue(DEFAULT_BACKUP_MAX_STORAGE_GIB)
+        self.backup_max_storage_spin.setSpecialValueText("Unlimited")
+        self.backup_max_storage_spin.setSuffix(" GiB")
+        self.backup_max_storage_spin.setAccessibleName("Maximum backup storage cap")
+        self.backup_max_storage_spin.setAccessibleDescription(
+            "Optional total storage cap in GiB for standalone snapshots (0 = unlimited)."
+        )
+
+        self.backup_exclude_edit = QLineEdit()
+        self.backup_exclude_edit.setPlaceholderText(DEFAULT_BACKUP_EXCLUDE_PATTERNS)
+        self.backup_exclude_edit.setAccessibleName("Backup exclude patterns")
+        self.backup_exclude_edit.setAccessibleDescription(
+            "Comma-separated folder or file names to skip during standalone backups."
+        )
+
+        self.backup_on_stop_check = QCheckBox(
+            "Automatically back up world after stopping the server"
+        )
+        self.backup_on_stop_check.setAccessibleName("Backup on stop")
+        self.backup_on_stop_check.setAccessibleDescription(
+            "Trigger a backup automatically once after the server stops and its port is free."
+        )
+
+        policy_form.addRow("Backup Scope", self.backup_scope_combo)
+        policy_form.addRow("Backup Format", self.backup_compression_combo)
+        policy_form.addRow("Keep Snapshots", self.standalone_retention_spin)
+        policy_form.addRow("Max Storage (GiB)", self.backup_max_storage_spin)
+        policy_form.addRow("Exclude Folders/Files", self.backup_exclude_edit)
+        policy_form.addRow("Backup on Stop", self.backup_on_stop_check)
+        self.policy_section.body_layout.addLayout(policy_form)
+
+        self.save_policy_button = QPushButton("Save Backup Policy")
+        self.save_policy_button.setProperty("variant", "primary")
+        self.save_policy_button.setAccessibleName("Save backup policy")
+        self.save_policy_button.setAccessibleDescription(
+            "Save backup scope, format, retention, storage cap, excludes, and backup-on-stop settings."
+        )
+        self.save_policy_button.clicked.connect(self._emit_backup_policy)
+        self.policy_section.body_layout.addWidget(
+            self.save_policy_button, 0, Qt.AlignmentFlag.AlignLeft
+        )
+        self.page_layout.addWidget(self.policy_section)
+
+        self.verify_section = CollapsibleSection(
+            "SNAPSHOT STRUCTURAL VERIFICATION (READ-ONLY)",
+            badge_text="Select Snapshot",
+            expanded=False,
+        )
+        self.verify_badge = self.verify_section.badge
+        self.verify_card = self.verify_section
         self.verify_kv = KeyValueGrid()
         self.verify_kv.add_row("snapshot", "Selected Snapshot", "Select a snapshot above")
         self.verify_kv.add_row("layout", "Detected Layout", "—")
@@ -226,8 +355,8 @@ class BackupsPage(BasePage):
         self.verify_kv.add_row("lists", "whitelist.json / ops.json", "—")
         self.verify_kv.add_row("auth", "offline-utils-auth.json (metadata-only)", "—")
         self.verify_kv.add_row("scope", "Verification Scope", "Structural inspection only; does not guarantee full restorability.")
-        self.verify_card.body_layout.addWidget(self.verify_kv)
-        self.page_layout.addWidget(self.verify_card)
+        self.verify_section.body_layout.addWidget(self.verify_kv)
+        self.page_layout.addWidget(self.verify_section)
 
         self.runs_card = Card("BACKUP SERVICE HISTORY (READ-ONLY JOURNAL)")
         self.runs_table = QTableWidget()
@@ -247,43 +376,67 @@ class BackupsPage(BasePage):
 
     def set_advanced_mode(self, enabled: bool) -> None:
         adv = bool(enabled)
+        self._advanced_mode = adv
         self.notice_banner.setVisible(adv)
         self.timer_card.setVisible(adv)
         self.service_card.setVisible(adv)
+        self._refresh_runs_card_visibility()
+
+    def _refresh_runs_card_visibility(self) -> None:
+        self.runs_card.setVisible(self._advanced_mode or not self._standalone_mode)
+
+    def _refresh_standalone_copy(self) -> None:
+        if not self._standalone_mode:
+            return
+        retention_text = (
+            f"Keep latest {self._retention_count} snapshot(s)"
+            if self._retention_count and self._retention_count > 0
+            else "Keep all snapshots"
+        )
+        if self._backup_compression == "tar_gz":
+            self.notice_banner.set_message(
+                "Built-in standalone backup mode: saves compressed `.tar.gz` archives "
+                f"({retention_text}). No external backup script or systemd unit is required.",
+                "info",
+            )
+            self.service_kv.set_value("unit", "Built-in standalone archive")
+            self.service_kv.set_value("state", "Ready (compressed .tar.gz archive)")
+        else:
+            self.notice_banner.set_message(
+                "Built-in standalone backup mode: uses non-destructive reflink copies "
+                f"(`cp -a --reflink=auto -T`; {retention_text}). No external backup script or systemd unit is required.",
+                "info",
+            )
+            self.service_kv.set_value("unit", "Built-in standalone copy")
+            self.service_kv.set_value("state", "Ready (cp -a --reflink=auto)")
+        self.timer_kv.set_value("schedule", retention_text)
 
     def set_backup_mode(
         self,
         *,
         standalone: bool,
         retention_count: int | None = None,
+        compression: str | None = None,
     ) -> None:
         """Update labels cleanly between built-in standalone and systemd backup modes."""
         self._standalone_mode = bool(standalone)
+        if retention_count is not None:
+            self._retention_count = retention_count
+        if compression is not None:
+            self._backup_compression = compression
         if self._standalone_mode:
-            retention_text = (
-                f"Keep latest {retention_count} snapshot(s)"
-                if retention_count and retention_count > 0
-                else "Keep all snapshots"
-            )
-            self.notice_banner.set_message(
-                "Built-in standalone backup mode: uses non-destructive reflink copies "
-                "(`cp -a --reflink=auto -T`). No external backup script or systemd unit is required.",
-                "info",
-            )
             self.timer_badge.set_state("Standalone", "info")
             self.timer_kv.set_value("unit", "Built-in (manual / on-stop)")
             self.timer_kv.set_value("state", "No systemd timer required")
             self.timer_kv.set_value("next", "—")
             self.timer_kv.set_value("last_trigger", "—")
-            self.timer_kv.set_value("schedule", retention_text)
             self.service_badge.set_state("Built-in", "info")
-            self.service_kv.set_value("unit", "Built-in standalone copy")
-            self.service_kv.set_value("state", "Ready (cp -a --reflink=auto)")
             self.service_kv.set_value("last_run", "—")
             self.service_kv.set_value("result", "—")
             self.service_kv.set_value(
                 "script", "Not required (built-in standalone backup)"
             )
+            self._refresh_standalone_copy()
         else:
             self.notice_banner.set_message(
                 "Read-only inspection: uses existing `minecraft-backup.timer` and `minecraft-backup.service`. "
@@ -292,6 +445,7 @@ class BackupsPage(BasePage):
                 "info",
             )
             self.timer_kv.set_value("schedule", "Daily around 04:00 (retention: 7 daily, 4 weekly)")
+        self._refresh_runs_card_visibility()
 
     def update_timer(self, timer: BackupTimerStatus) -> None:
         if self._standalone_mode and timer.active_state == "unknown":
@@ -445,6 +599,11 @@ class BackupsPage(BasePage):
         if entry is not None:
             self.restore_requested.emit(entry.path)
 
+    def _on_delete_clicked(self) -> None:
+        entry = self.selected_entry()
+        if entry is not None:
+            self.delete_requested.emit(entry.path)
+
     def _update_restore_button(self) -> None:
         entry = self.selected_entry()
         enabled = self._restore_allowed and entry is not None
@@ -461,6 +620,16 @@ class BackupsPage(BasePage):
                 "Save the current world as a safety copy and restore the selected snapshot."
             )
         self.restore_button.setToolTip(tip)
+
+        del_enabled = self._delete_allowed and entry is not None
+        self.delete_button.setEnabled(del_enabled)
+        if not self._delete_allowed:
+            del_tip = self._delete_block_reason or "Cannot delete while a backup or restore is running."
+        elif entry is None:
+            del_tip = "Select a backup snapshot to delete."
+        else:
+            del_tip = "Permanently delete the selected snapshot to free disk space."
+        self.delete_button.setToolTip(del_tip)
 
     def _on_selection_changed(self) -> None:
         row = self.table.currentRow()
@@ -517,3 +686,61 @@ class BackupsPage(BasePage):
         self._restore_allowed = bool(allowed)
         self._restore_block_reason = reason
         self._update_restore_button()
+
+    def set_delete_allowed(self, allowed: bool, reason: str = "") -> None:
+        self._delete_allowed = bool(allowed)
+        self._delete_block_reason = reason
+        self._update_restore_button()
+
+    def load_backup_policy(self, settings: AppSettings) -> None:
+        for combo, val in (
+            (self.backup_scope_combo, settings.backup_scope),
+            (self.backup_compression_combo, settings.backup_compression),
+        ):
+            idx = combo.findData(val)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+        self.standalone_retention_spin.setValue(settings.standalone_backup_retention)
+        self.backup_max_storage_spin.setValue(settings.backup_max_storage_gib)
+        self.backup_exclude_edit.setText(settings.backup_exclude_patterns)
+        self.backup_on_stop_check.setChecked(settings.backup_on_stop_enabled)
+        self.set_backup_policy_summary(
+            scope=settings.backup_scope,
+            compression=settings.backup_compression,
+            retention_count=settings.standalone_backup_retention,
+            max_storage_gib=settings.backup_max_storage_gib,
+        )
+
+    def _emit_backup_policy(self) -> None:
+        payload = {
+            "backup_scope": str(
+                self.backup_scope_combo.currentData() or DEFAULT_BACKUP_SCOPE
+            ),
+            "backup_compression": str(
+                self.backup_compression_combo.currentData() or DEFAULT_BACKUP_COMPRESSION
+            ),
+            "standalone_backup_retention": self.standalone_retention_spin.value(),
+            "backup_max_storage_gib": self.backup_max_storage_spin.value(),
+            "backup_exclude_patterns": self.backup_exclude_edit.text(),
+            "backup_on_stop_enabled": self.backup_on_stop_check.isChecked(),
+        }
+        self.backup_policy_saved.emit(payload)
+
+    def set_backup_policy_summary(
+        self,
+        *,
+        scope: str,
+        compression: str,
+        retention_count: int,
+        max_storage_gib: int,
+    ) -> None:
+        self._backup_compression = compression
+        self._retention_count = retention_count
+        scope_short = "World Only" if scope == "world_only" else "Full Server"
+        comp_short = "tar.gz" if compression == "tar_gz" else "Reflink"
+        ret_short = f"Keep {retention_count}" if retention_count > 0 else "Keep all"
+        cap_short = f"{max_storage_gib} GiB cap" if max_storage_gib > 0 else "No cap"
+        summary = f"{scope_short} · {comp_short} · {ret_short} · {cap_short}"
+        self.policy_section.set_badge(summary, "info")
+        self.health_kv.set_value("policy", summary)
+        self._refresh_standalone_copy()

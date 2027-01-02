@@ -360,7 +360,11 @@ def test_accessibility_metadata_and_keyboard_shortcuts(tmp_path, monkeypatch):
         window.overview_page.auto_stop_badge,
         window.settings_page.keep_awake_check,
         window.settings_page.auto_stop_empty_combo,
-        window.settings_page.backup_on_stop_check,
+        window.backups_page.backup_on_stop_check,
+        window.backups_page.save_policy_button,
+        window.network_page.privacy_mode_check,
+        window.network_page.copy_ts_on_button,
+        window.network_page.copy_ts_off_button,
     ]
     for w in widgets:
         assert w.accessibleName().strip(), f"Missing accessibleName on {w!r}"
@@ -784,34 +788,46 @@ def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     assert ov.backup_kv._key_labels["timer"].text() == "Auto Backup"
     assert ov.network_kv._key_labels["reachability"].text() == "Friends Access"
 
-    # 2. InviteFriendsDialog in Simple Mode uses plain gamer wording
+    # 2. InviteFriendsDialog highlights playit.gg as Recommended · 1-Click · Auto-Off
+    #    and offers Copy Turn ON/OFF Command buttons for optional Tailscale.
     simple_dlg = ov.build_invite_dialog()
     assert simple_dlg.mode_badge.text() == "This PC Only"
     assert "Friends-Only Lock is OFF" in simple_dlg.safety_warning_banner.label.text()
-    assert "OPTION 1: PRIVATE" in simple_dlg.ts_card.heading_label.text()
+    assert "RECOMMENDED" in simple_dlg.recommended_badge.text().upper()
+    assert "1-Click" in simple_dlg.recommended_badge.text()
+    assert "Auto-Off" in simple_dlg.recommended_badge.text()
+    assert "OPTION 2: TAILSCALE" in simple_dlg.ts_card.heading_label.text()
     assert "online-mode=false" not in simple_dlg.safety_warning_banner.label.text()
+    clipboard = QApplication.clipboard()
+    simple_dlg.copy_ts_on_button.click()
+    assert clipboard.text() == "sudo systemctl start tailscaled && sudo tailscale up"
+    assert simple_dlg.copy_ts_on_button.text() == "Copied!"
+    simple_dlg.copy_ts_off_button.click()
+    assert clipboard.text() == "sudo tailscale down && sudo systemctl stop tailscaled"
+    assert simple_dlg.copy_ts_off_button.text() == "Copied!"
     simple_dlg.close()
 
-    # 3. PlayersPage: hugs content, hides dev banners & UUID columns in Simple Mode
+    # 3. PlayersPage: hugs content, uses single context banner + collapsed diagnostics
     pp = window.players_page
     assert pp.wl_card.sizePolicy().verticalPolicy() == QSizePolicy.Policy.Maximum
-    assert pp.notice_banner.isHidden() is True
-    assert pp.auth_banner.isHidden() is True
+    assert pp.context_banner.isHidden() is True
+    assert pp.policy_section.is_expanded is False
     assert pp.wl_card.heading_label.text() == "ALLOWED FRIENDS"
     assert pp.whitelist_table.isColumnHidden(1) is True
     assert pp.whitelist_table.isColumnHidden(2) is True
     assert "Start a session on Overview" in pp.online_status_label.text()
 
-    # 4. BackupsPage: hides technical banner & systemd unit cards in Simple Mode
+    # 4. BackupsPage: hides technical banner & systemd unit cards in Simple Mode, hosts policy drawer
     bp = window.backups_page
     assert bp.notice_banner.isHidden() is True
     assert bp.timer_card.isHidden() is True
     assert bp.service_card.isHidden() is True
+    assert bp.policy_section.is_expanded is False
+    assert bp.verify_section.is_expanded is False
 
-    # 5. SettingsPage: plain labels in Simple Mode
+    # 5. SettingsPage: plain labels in Simple Mode + Quick Links to Backups & Network
     sp = window.settings_page
     assert sp.keep_awake_check.text() == "Keep PC awake while playing"
-    assert sp.backup_on_stop_check.text() == "Automatically back up world after stopping"
     assert sp.tuning_card.heading_label.text() == "WORLD & PERFORMANCE TUNING"
     assert sp.tuning_whitelist_check.text() == "Friends-only mode (only listed friends can join)"
 
@@ -830,8 +846,7 @@ def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     assert "white-list=false" in adv_dlg.safety_warning_banner.label.text()
     adv_dlg.close()
 
-    assert pp.notice_banner.isHidden() is False
-    assert pp.auth_banner.isHidden() is False
+    assert pp.context_banner.isHidden() is False
     assert pp.wl_card.heading_label.text() == "FRIENDS WHITELIST (whitelist.json)"
     assert pp.whitelist_table.isColumnHidden(1) is False
     assert pp.whitelist_table.isColumnHidden(2) is False
@@ -841,11 +856,59 @@ def test_batch_32_simple_mode_layout_and_plain_language(tmp_path):
     assert bp.service_card.isHidden() is False
 
     assert "systemd-inhibit" in sp.keep_awake_check.text()
-    assert "minecraft-backup.service" in sp.backup_on_stop_check.text()
     assert "server.properties" in sp.tuning_card.heading_label.text()
     assert "white-list=true" in sp.tuning_whitelist_check.text()
 
     window.close()
+
+
+def test_collapsible_section_and_settings_quick_links(tmp_path):
+    from PySide6.QtWidgets import QLabel
+    from zephyr.ui.components import CollapsibleSection
+
+    _app = QApplication.instance() or QApplication([])
+
+    # CollapsibleSection preserves child state across collapse/expand toggles
+    # and escapes literal '&' as '&&' so Qt does not render underscore mnemonics.
+    section = CollapsibleSection("SETTINGS & POLICY", badge_text="2 Items", expanded=False)
+    child = QLabel("preserved-value")
+    section.body_layout.addWidget(child)
+    assert section.is_expanded is False
+    assert section.content.isHidden() is True
+    assert section.toggle_button.text().startswith("▸")
+    assert "SETTINGS && POLICY" in section.toggle_button.text()
+
+    section.toggle_button.click()
+    assert section.is_expanded is True
+    assert section.content.isHidden() is False
+    assert section.toggle_button.text().startswith("▾")
+    assert child.text() == "preserved-value"
+
+    section.toggle_button.click()
+    assert section.is_expanded is False
+    assert section.content.isHidden() is True
+    assert child.text() == "preserved-value"
+
+    # SettingsPage Quick Links jump directly to Backups (expanding policy) & Network
+    window = MainWindow(
+        settings_manager=SettingsManager(config_path=tmp_path / "settings.json"),
+        auto_start=False,
+    )
+    try:
+        assert window.settings_page.open_network_button.text() == "Privacy && Remote Access →"
+        assert "&&" in window.backups_page.policy_section.toggle_button.text()
+        assert "&&" in window.players_page.policy_section.toggle_button.text()
+        window.navigate_to("settings")
+        assert window.backups_page.policy_section.is_expanded is False
+        window.settings_page.open_backup_policy_button.click()
+        assert window.stack.currentWidget() is window.backups_page
+        assert window.backups_page.policy_section.is_expanded is True
+
+        window.navigate_to("settings")
+        window.settings_page.open_network_button.click()
+        assert window.stack.currentWidget() is window.network_page
+    finally:
+        window.close()
 
 
 def test_guide_page_accessible_in_both_modes_with_beginner_sections(tmp_path):

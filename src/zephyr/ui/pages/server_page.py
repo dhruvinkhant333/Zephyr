@@ -15,6 +15,7 @@ from zephyr.models.server_status import (
 )
 from zephyr.ui.components import (
     Card,
+    CollapsibleSection,
     InfoBanner,
     KeyValueGrid,
     MetricTile,
@@ -90,22 +91,6 @@ class ServerPage(BasePage):
         self.control_card.body_layout.addLayout(buttons)
         self.page_layout.addWidget(self.control_card)
 
-        self.details_card = Card("SYSTEMD UNIT TELEMETRY")
-        self.details_kv = KeyValueGrid()
-        self.details_kv.add_row("unit", "Unit Name", "minecraft-server.service")
-        self.details_kv.add_row("description", "Description")
-        self.details_kv.add_row("load_state", "LoadState")
-        self.details_kv.add_row("active_state", "ActiveState")
-        self.details_kv.add_row("sub_state", "SubState")
-        self.details_kv.add_row("unit_file", "UnitFileState")
-        self.details_kv.add_row("pid", "MainPID")
-        self.details_kv.add_row("started", "ActiveEnterTimestamp")
-        self.details_kv.add_row("stopped", "InactiveEnterTimestamp")
-        self.details_kv.add_row("exit", "Exit Status / Result")
-        self.details_kv.add_row("restarts", "Service Restarts (NRestarts)")
-        self.details_card.body_layout.addWidget(self.details_kv)
-        self.page_layout.addWidget(self.details_card)
-
         self.health_badge = StatusBadge("Checking", "neutral")
         self.health_card = Card("PROCESS & RUNTIME HEALTH", accessory=self.health_badge)
         health_tiles = QGridLayout()
@@ -128,10 +113,34 @@ class ServerPage(BasePage):
         self.health_card.body_layout.addWidget(self.health_kv)
         self.page_layout.addWidget(self.health_card)
 
-        self.safety_card = Card("MANAGED INFRASTRUCTURE & SAFETY")
+        self.details_section = CollapsibleSection(
+            "SYSTEMD UNIT TELEMETRY",
+            expanded=False,
+        )
+        self.details_card = self.details_section
+        self.details_kv = KeyValueGrid()
+        self.details_kv.add_row("unit", "Unit Name", "minecraft-server.service")
+        self.details_kv.add_row("description", "Description")
+        self.details_kv.add_row("load_state", "LoadState")
+        self.details_kv.add_row("active_state", "ActiveState")
+        self.details_kv.add_row("sub_state", "SubState")
+        self.details_kv.add_row("unit_file", "UnitFileState")
+        self.details_kv.add_row("pid", "MainPID")
+        self.details_kv.add_row("started", "ActiveEnterTimestamp")
+        self.details_kv.add_row("stopped", "InactiveEnterTimestamp")
+        self.details_kv.add_row("exit", "Exit Status / Result")
+        self.details_kv.add_row("restarts", "Service Restarts (NRestarts)")
+        self.details_section.body_layout.addWidget(self.details_kv)
+        self.page_layout.addWidget(self.details_section)
+
+        self.safety_section = CollapsibleSection(
+            "MANAGED INFRASTRUCTURE & SAFETY",
+            expanded=False,
+        )
+        self.safety_card = self.safety_section
         self.auth_banner = InfoBanner("", "warning")
         self.auth_banner.hide()
-        self.safety_card.body_layout.addWidget(self.auth_banner)
+        self.safety_section.body_layout.addWidget(self.auth_banner)
 
         self.safety_kv = KeyValueGrid()
         self.safety_kv.add_row(
@@ -164,8 +173,8 @@ class ServerPage(BasePage):
             "Process Safety",
             "Managed exclusively via systemd --user; never kills Java directly or edits configs.",
         )
-        self.safety_card.body_layout.addWidget(self.safety_kv)
-        self.page_layout.addWidget(self.safety_card)
+        self.safety_section.body_layout.addWidget(self.safety_kv)
+        self.page_layout.addWidget(self.safety_section)
         self.page_layout.addStretch()
 
     def _apply_mode_copy(self, managed: bool) -> None:
@@ -176,7 +185,7 @@ class ServerPage(BasePage):
             self.header.subtitle_label.setText(
                 "Inspect direct managed Java process state and run guarded Start, Stop, or Restart operations."
             )
-            self.details_card.set_heading("MANAGED PROCESS TELEMETRY")
+            self.details_section.set_title("MANAGED PROCESS TELEMETRY")
             self.details_kv.set_label("unit", "Server Name")
             self.details_kv.set_label("unit_file", "Runner Mode")
             self.details_kv.set_label("started", "Started At")
@@ -193,7 +202,7 @@ class ServerPage(BasePage):
             self.header.subtitle_label.setText(
                 "Inspect systemd unit state and run guarded Start, Stop, or Restart operations."
             )
-            self.details_card.set_heading("SYSTEMD UNIT TELEMETRY")
+            self.details_section.set_title("SYSTEMD UNIT TELEMETRY")
             self.details_kv.set_label("unit", "Unit Name")
             self.details_kv.set_label("unit_file", "UnitFileState")
             self.details_kv.set_label("started", "ActiveEnterTimestamp")

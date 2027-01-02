@@ -151,9 +151,17 @@ def _describe_firewall_posture(
 
 
 def _describe_backup_guard(
-    matching_tcp: list[TailscaleServeEndpoint], mc_port: int
+    matching_tcp: list[TailscaleServeEndpoint],
+    mc_port: int,
+    *,
+    is_managed: bool = False,
 ) -> str:
     if any(ep.listen_port == mc_port for ep in matching_tcp):
+        if is_managed:
+            return (
+                f"Standalone backups require port {mc_port} to be free after stopping the managed server. "
+                "Serve on the same port may block backup port checks."
+            )
         return (
             f"minecraft-backup aborts if ss sees port {mc_port} active after stopping Minecraft. "
             "Compatibility with Serve on :25565 is unverified (requires approval-gated test)."
@@ -162,9 +170,15 @@ def _describe_backup_guard(
         ports = ", ".join(
             str(ep.listen_port) for ep in matching_tcp if ep.listen_port is not None
         )
+        target_label = "the managed server" if is_managed else "minecraft-backup"
         return (
             f"Serve uses alternate port(s) ({ports}) -> 127.0.0.1:{mc_port}, "
-            f"leaving host port {mc_port} dedicated to Minecraft for minecraft-backup."
+            f"leaving host port {mc_port} dedicated to Minecraft for {target_label}."
+        )
+    if is_managed:
+        return (
+            f"Loopback-only 127.0.0.1:{mc_port} releases port {mc_port} cleanly "
+            "when the managed server stops."
         )
     return (
         f"Loopback-only 127.0.0.1:{mc_port} releases port {mc_port} cleanly when "
@@ -175,6 +189,8 @@ def _describe_backup_guard(
 def assess_remote_access(
     network: NetworkStatus,
     server_config: ServerConfigInfo | None = None,
+    *,
+    is_managed: bool = False,
 ) -> RemoteAccessAssessment:
     """Evaluate read-only network, Serve, listener, and server.properties posture."""
     mc_port = _resolve_minecraft_port(network, server_config)
@@ -266,7 +282,9 @@ def assess_remote_access(
     firewall_posture = _describe_firewall_posture(
         network, mc_port, dangerous_bind_detected, is_localhost_only
     )
-    backup_guard_note = _describe_backup_guard(matching_tcp, mc_port)
+    backup_guard_note = _describe_backup_guard(
+        matching_tcp, mc_port, is_managed=is_managed
+    )
 
     public_exposure_detected = bool(serve.funnel_enabled)
     if public_exposure_detected:
@@ -302,6 +320,55 @@ def assess_remote_access(
             notes.append(
                 f"Tailscale Serve exposes an alternate port forwarding to 127.0.0.1:{mc_port}."
             )
+
+    if network.privacy_mode:
+        if dangerous_bind_detected:
+            state = RemoteAccessState.POTENTIAL_LAN_EXPOSURE
+            state_label = "Potential LAN Exposure"
+            severity = "danger" if dangerous_live else "warning"
+            headline = (
+                f"Non-loopback bind detected ({', '.join(dangerous_live)})"
+                if dangerous_live
+                else "Wildcard bind configured in server.properties"
+            )
+            explanation = (
+                "Strict Privacy Mode is active (Tailscale checks disabled), "
+                f"but port {mc_port} is not restricted to 127.0.0.1."
+            )
+        else:
+            state = RemoteAccessState.LOCAL_ONLY
+            state_label = "Privacy Mode"
+            severity = "neutral"
+            headline = "Disabled (Privacy Mode)"
+            explanation = (
+                "Strict Privacy Mode is enabled. Tailscale checks are disabled and "
+                "Tailnet addresses are hidden; only local connections are shown."
+            )
+        return RemoteAccessAssessment(
+            state=state,
+            state_label=state_label,
+            severity=severity,
+            headline=headline,
+            explanation=explanation,
+            local_listener_status=local_listener_status,
+            local_bind_posture=local_bind_posture,
+            is_localhost_only=is_localhost_only,
+            dangerous_bind_detected=dangerous_bind_detected,
+            dangerous_bind_addresses=dangerous_bind_addresses,
+            serve_forwarding_status="Disabled (Privacy Mode)",
+            tailnet_endpoint="",
+            tailnet_endpoint_ips=(),
+            tailnet_availability="Disabled (Privacy Mode)",
+            online_peer_count=0,
+            total_peer_count=0,
+            public_exposure_detected=False,
+            public_exposure_status="Disabled (Privacy Mode)",
+            lan_exposure_risk=dangerous_bind_detected,
+            firewall_posture="Skipped (Privacy Mode)",
+            backup_guard_note=backup_guard_note,
+            diagnostic_notes=(),
+            is_tested_reachable=False,
+        )
 
     # Classify state in strict security-first priority order.
     incomplete_serve = (

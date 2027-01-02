@@ -20,6 +20,7 @@ from zephyr.models.players import (
 )
 from zephyr.ui.components import (
     Card,
+    CollapsibleSection,
     InfoBanner,
     KeyValueGrid,
     MetricTile,
@@ -47,6 +48,8 @@ class PlayersPage(BasePage):
         self._advanced_mode = False
         self._has_auth_warning = False
         self._has_identity_warnings = False
+        self._identity_warning_text = ""
+        self._identity_warning_tone = "warning"
 
         self.refresh_button = QPushButton("Refresh")
         self.refresh_button.setAccessibleName("Refresh player and access inventory")
@@ -56,19 +59,9 @@ class PlayersPage(BasePage):
         self.refresh_button.clicked.connect(self.refresh_requested.emit)
         self.header.add_action(self.refresh_button)
 
-        self.notice_banner = InfoBanner(
-            "Safe edits: adding/removing friends previews changes, saves a .pre-change backup, and writes atomically.",
-            "info",
-        )
-        self.page_layout.addWidget(self.notice_banner)
-
-        self.auth_banner = InfoBanner("", "warning")
-        self.auth_banner.hide()
-        self.page_layout.addWidget(self.auth_banner)
-
-        self.identity_banner = InfoBanner("", "warning")
-        self.identity_banner.hide()
-        self.page_layout.addWidget(self.identity_banner)
+        self.context_banner = InfoBanner("", "warning")
+        self.context_banner.hide()
+        self.page_layout.addWidget(self.context_banner)
 
         metrics_row = QGridLayout()
         metrics_row.setSpacing(12)
@@ -160,12 +153,22 @@ class PlayersPage(BasePage):
         wl_actions.addWidget(self.add_friend_button)
         wl_actions.addWidget(self.remove_friend_button)
         self.wl_card.body_layout.addLayout(wl_actions)
+
+        self.wl_safe_hint = QLabel(
+            "Edits preview changes, save a .pre-change backup, and write atomically."
+        )
+        self.wl_safe_hint.setObjectName("muted")
+        self.wl_safe_hint.setWordWrap(True)
+        self.wl_card.body_layout.addWidget(self.wl_safe_hint)
         self.page_layout.addWidget(self.wl_card)
 
-        self.policy_badge = StatusBadge("Checking", "neutral")
-        self.policy_card = Card(
-            "ACCESS POLICY & IDENTITY DIAGNOSTICS", accessory=self.policy_badge
+        self.policy_section = CollapsibleSection(
+            "ACCESS POLICY & IDENTITY DIAGNOSTICS",
+            badge_text="Checking",
+            expanded=False,
         )
+        self.policy_badge = self.policy_section.badge
+        self.policy_card = self.policy_section
         self.policy_kv = KeyValueGrid()
         self.policy_kv.add_row("owner", "Owner-Confirmed Identity", "Checking...")
         self.policy_kv.add_row("owner_wl", "Owner UUID in Whitelist", "Checking...")
@@ -175,7 +178,7 @@ class PlayersPage(BasePage):
         self.policy_kv.add_row("visibility", "Player Visibility (hide-online-players)", "Checking...")
         self.policy_kv.add_row("banned", "Banned Players (banned-players.json)", "—")
         self.policy_kv.add_row("notes", "Diagnostics", "—")
-        self.policy_card.body_layout.addWidget(self.policy_kv)
+        self.policy_section.body_layout.addWidget(self.policy_kv)
 
         self.warnings_table = QTableWidget()
         configure_readonly_table(
@@ -185,8 +188,8 @@ class PlayersPage(BasePage):
         self.warnings_table.setAccessibleName("Identity and access warnings table")
         self.warnings_table.setMinimumHeight(140)
         self.warnings_table.hide()
-        self.policy_card.body_layout.addWidget(self.warnings_table)
-        self.page_layout.addWidget(self.policy_card)
+        self.policy_section.body_layout.addWidget(self.warnings_table)
+        self.page_layout.addWidget(self.policy_section)
 
         self.ops_badge = StatusBadge("Checking", "neutral")
         self.ops_card = Card("OPERATORS (ops.json)", accessory=self.ops_badge)
@@ -226,27 +229,32 @@ class PlayersPage(BasePage):
 
         self.set_advanced_mode(False)
 
+    def _refresh_context_banner(self) -> None:
+        if self._has_identity_warnings and self._identity_warning_text:
+            self.context_banner.set_message(
+                self._identity_warning_text, self._identity_warning_tone
+            )
+            self.context_banner.show()
+        elif self._advanced_mode and self._has_auth_warning:
+            self.context_banner.set_message(OFFLINE_MODE_WARNING, "warning")
+            self.context_banner.show()
+        else:
+            self.context_banner.hide()
+
     def set_advanced_mode(self, enabled: bool) -> None:
         adv = bool(enabled)
         self._advanced_mode = adv
-        self.policy_card.setVisible(adv)
+        self.policy_section.setVisible(adv)
         self.ops_card.setVisible(adv)
         self.cache_card.setVisible(adv)
         self.ops_tile.setVisible(adv)
         self.cache_tile.setVisible(adv)
-
-        self.notice_banner.setVisible(adv)
-        self.auth_banner.setVisible(adv and self._has_auth_warning)
-        self.auth_banner.label.setWordWrap(adv)
-        self.identity_banner.label.setWordWrap(adv)
-        self.identity_banner.setVisible(self._has_identity_warnings)
+        self._refresh_context_banner()
 
         if adv:
-            self.notice_banner.set_message(
-                "Safe edits: adding or removing friends in whitelist.json always shows a diff preview, "
-                "requires confirmation, writes a .pre-change backup, and replaces the file atomically. "
-                "ops.json, usercache.json, and offline-utils-auth.json are never modified or read.",
-                "info",
+            self.wl_safe_hint.setText(
+                "Safe edits: diff preview, confirmation, .pre-change backup, and atomic write. "
+                "ops.json, usercache.json, and auth secrets are never modified."
             )
             self.wl_card.set_heading("FRIENDS WHITELIST (whitelist.json)")
             self.whitelist_table.setHorizontalHeaderLabels(
@@ -256,6 +264,9 @@ class PlayersPage(BasePage):
                 "Exact-case username (e.g. FriendOne)"
             )
         else:
+            self.wl_safe_hint.setText(
+                "Changes are previewed and backed up automatically before saving."
+            )
             self.wl_card.set_heading("ALLOWED FRIENDS")
             self.whitelist_table.setHorizontalHeaderLabels(
                 ["Friend Username", "Stored UUID", "Offline UUIDv3 Check"]
@@ -286,20 +297,17 @@ class PlayersPage(BasePage):
         self._last_config = config
         if config.exists and config.online_mode is False:
             self._has_auth_warning = True
-            self.auth_banner.set_message(OFFLINE_MODE_WARNING, "warning")
-            self.auth_banner.setVisible(self._advanced_mode)
             self.policy_kv.set_value(
                 "auth",
                 "Disabled (online-mode=false — unauthenticated usernames)",
             )
         elif config.exists and config.online_mode is True:
             self._has_auth_warning = False
-            self.auth_banner.hide()
             self.policy_kv.set_value("auth", "Enabled (online-mode=true)")
         else:
             self._has_auth_warning = False
-            self.auth_banner.hide()
             self.policy_kv.set_value("auth", "Unavailable")
+        self._refresh_context_banner()
 
         if config.exists:
             wl = (
@@ -475,13 +483,13 @@ class PlayersPage(BasePage):
             self.policy_badge.set_state(
                 f"{len(inv.identity_warnings)} Notice(s)", banner_tone
             )
-            msg = (
+            self._identity_warning_tone = banner_tone
+            self._identity_warning_text = (
                 " · ".join(w.title for w in inv.identity_warnings)
                 if self._advanced_mode
                 else f"{len(inv.identity_warnings)} identity notice(s) — enable Advanced Mode for details."
             )
-            self.identity_banner.set_message(msg, banner_tone)
-            self.identity_banner.show()
+            self._refresh_context_banner()
 
             self.warnings_table.setRowCount(len(inv.identity_warnings))
             for row, w in enumerate(inv.identity_warnings):
@@ -498,8 +506,9 @@ class PlayersPage(BasePage):
             self.warnings_table.show()
         else:
             self._has_identity_warnings = False
-            self.policy_badge.set_state("Clean", "success")
-            self.identity_banner.hide()
+            self._identity_warning_text = ""
+            self.policy_badge.set_state("Healthy", "success")
+            self._refresh_context_banner()
             self.warnings_table.setRowCount(0)
             self.warnings_table.hide()
 

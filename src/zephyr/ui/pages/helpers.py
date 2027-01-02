@@ -1,6 +1,9 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget
 
+TAILSCALE_TURN_ON_CMD = "sudo systemctl start tailscaled && sudo tailscale up"
+TAILSCALE_TURN_OFF_CMD = "sudo tailscale down && sudo systemctl stop tailscaled"
+
 
 def systemd_tone(active_state: str) -> str:
     """Map a systemd ActiveState string to a semantic UI badge tone."""
