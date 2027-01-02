@@ -870,13 +870,18 @@ class OverviewPage(BasePage):
         self.operation_banner.set_message(message, tone)
         self.operation_banner.show()
 
-    def set_backup_mode(self, *, standalone: bool) -> None:
+    def set_backup_mode(self, *, standalone: bool, compression: str = "reflink") -> None:
         self._standalone_backup_mode = bool(standalone)
         if self._standalone_backup_mode:
             self.backup_badge.set_state("Standalone", "info")
             self.backup_kv.set_value("timer", "Built-in (no systemd timer)")
             self.backup_kv.set_value("next", "Manual or on-stop")
-            self.backup_kv.set_value("last", "Built-in reflink backups")
+            label = (
+                "Built-in .tar.gz archives"
+                if compression == "tar_gz"
+                else "Built-in reflink backups"
+            )
+            self.backup_kv.set_value("last", label)
 
     def update_backup_timer(self, timer: BackupTimerStatus) -> None:
         if getattr(self, "_standalone_backup_mode", False) and timer.active_state == "unknown":

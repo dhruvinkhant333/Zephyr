@@ -2,7 +2,19 @@
 
 All notable changes to **Zephyr** (formerly *LeoWorld Control Center*) are documented in this file.
 
-> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`, `1.1.1`). `1.2.0` is prepared on branch `dev`, pending owner review, commit, tag, and GitHub release.
+> **Governance Note:** Released entries correspond to committed tags/baselines (`0.1.0`, `0.2.0`, `1.1.1`). `1.3.0` is prepared on branch `dev`, pending owner review, commit, tag, and GitHub release.
+
+## [1.3.0] - 2027-01-02 (Prepared — `dev`)
+
+### Added
+- **Custom Backup Policies & Guarded Delete:** Added backward-compatible `AppSettings` options (`backup_scope`: `full_server` / `world_only`, `backup_exclude_patterns`, `backup_max_storage_gib`, `backup_compression`: `reflink` / `tar_gz`) with oldest-first auto-pruning by both retention count and GiB storage cap, `.tar.gz` verification/restore support, and a guarded **Delete Selected...** action confined strictly inside `backup_root`.
+- **Strict Privacy Mode (Zero Tailscale Probing):** Added `privacy_mode_enabled` (default `False`) toggled directly on the **Network** tab. When enabled, `NetworkService` skips all `tailscale` CLI invocations, hides Tailnet IPs/devices/rows, and disables external sharing tunnels.
+- **Progressive-Disclosure UX De-clutter & Contextual Controls:** Added reusable `CollapsibleSection` drawers across `Backups`, `Network`, `Players`, and `Server`, moved Backup Policy controls into `BackupsPage` (with live summary badge) and Strict Privacy Mode into `NetworkPage`, replaced duplicated `SettingsPage` controls with **Quick Links** (**Configure Backup Policy →**, **Privacy && Remote Access →**), and consolidated `PlayersPage` warnings into a single contextual banner.
+- **`playit.gg` Recommended 1-Click Auto-Off & Tailscale Copy Helpers:** Promoted `playit.gg` to Option 1 in `InviteFriendsDialog` (`Recommended · 1-Click · Auto-Off`) with automatic tunnel shutdown when the server stops, and added **Copy Turn ON Command** / **Copy Turn OFF Command** clipboard buttons in both `InviteFriendsDialog` and `NetworkPage` (zero `sudo`/subprocess execution).
+- **Saved Future Roadmap Notes:** Added [`docs/FUTURE_ROADMAP.md`](docs/FUTURE_ROADMAP.md) capturing the `v1.3.0` capability matrix, core strengths not to regress, and 8 planned future feature designs.
+
+### Fixed
+- **Standalone Backup Copy & Qt Label Polish:** Escaped literal `&` as `&&` in `CollapsibleSection` toggle buttons and `SettingsPage` Quick Links, updated the `InviteFriendsDialog` Privacy Mode notice to point to the **Network** tab, dynamically reflected `.tar.gz` vs. `cp -a --reflink=auto` and retention count on `BackupsPage` and `OverviewPage` (`AUTOMATED BACKUPS`), and hid empty journal history in Simple Mode when running in standalone mode.
 
 ## [1.2.0] - 2026-12-30 (Prepared — `dev`)
 

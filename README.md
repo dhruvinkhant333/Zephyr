@@ -2,7 +2,7 @@
 
 **Local-first Minecraft Host+Play Hub for Linux (Fedora / KDE Plasma)** — built with Python, PySide6 (Qt 6), zero ads, zero cloud lock-in, and zero third-party runtime pip dependencies beyond PySide6.
 
-> **Version:** `v1.2.0` (prepared on `dev`; pending owner review, tag, and publication).
+> **Version:** `v1.3.0` (prepared on `dev`; pending owner review, tag, and publication).
 > **License:** MIT ([`LICENSE`](LICENSE), Copyright (c) 2026 Zephyr).
 > **Repository:** https://github.com/dhruvinkhant333/Zephyr
 
@@ -18,7 +18,11 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ---
 
-## Key Features (`v1.2.0`)
+## Key Features (`v1.3.0`)
+
+- **Custom Backup Controls & Guarded Delete:** Choose **Full Server** or **World Only** scope, custom exclude patterns, fast **Reflink** directory copies or compressed **`.tar.gz`** archives, retention count, and optional **GiB storage cap** with oldest-first auto-pruning right inside the **Backups** tab — plus a confirmation- and containment-guarded **Delete Selected...** button.
+- **Strict Privacy Mode (Zero Tailscale Probing):** Toggle **Strict Privacy Mode** directly on the **Network** tab to stop all `tailscale` CLI checks, hide Tailnet IPs and device names, and disable external sharing tunnels.
+- **Progressive-Disclosure UX & Quick Friend Sharing:** Calm **Simple Mode** with collapsible technical drawers (`CollapsibleSection`), contextual controls inside **Backups** and **Network**, **Quick Links** in **Settings**, **`playit.gg` (`Recommended · 1-Click · Auto-Off`)** at the top of **Invite Friends**, and 1-click **Copy Turn ON / Turn OFF Command** helpers for on-demand Tailscale (never runs `sudo`).
 
 - **Built-in Beginner User Guide:** Read-only, plain-language **User Guide** tab visible in both Simple Mode and Advanced Mode covering Quick Start, Daily Play Flow, Playing with Friends, Backups & Safe Restore, tab explanations, and Quick Troubleshooting.
 
@@ -47,11 +51,11 @@ Hosting Minecraft for friends on the same Linux laptop you play on shouldn't req
 
 ### Download AppImage (Recommended for Linux)
 
-Download `Zephyr-1.2.0-x86_64.AppImage` (and optional `SHA256SUMS.txt`) from the [GitHub Releases](https://github.com/dhruvinkhant333/Zephyr/releases) page, then run:
+Download `Zephyr-1.3.0-x86_64.AppImage` (and optional `SHA256SUMS.txt`) from the [GitHub Releases](https://github.com/dhruvinkhant333/Zephyr/releases) page, then run:
 
 ```bash
-chmod +x Zephyr-1.2.0-x86_64.AppImage
-./Zephyr-1.2.0-x86_64.AppImage
+chmod +x Zephyr-1.3.0-x86_64.AppImage
+./Zephyr-1.3.0-x86_64.AppImage
 ```
 
 ### Install & Run From Source
@@ -113,7 +117,7 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 ## Known Limitations & Compatibility
 
 - **Linux & PySide6 Required:** Windows and macOS are **not** supported or tested.
-- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v1.2.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, and **Bedrock Dedicated Server** remain **Planned** (`v1.3+`).
+- **Engine Scope:** **Paper**, **Fabric**, and **Vanilla** Java Edition servers are supported in `v1.3.0` (both `managed_process` and `systemd_user` profiles). **Forge**, **NeoForge**, **Purpur**, **Velocity**, and **Bedrock Dedicated Server** remain **Planned** (see [`docs/FUTURE_ROADMAP.md`](docs/FUTURE_ROADMAP.md)).
 - **Live `playitd` IPC Variance:** `parse_playit_ipc_line()` defensively parses common JSON event shapes and was verified offline against a synthetic mock agent; real-world `playitd` IPC output formats may vary by agent release.
 - **Safe Non-Destructive World Restore:** Safe 1-click restore is implemented while preserving the previous directory at `.pre-restore-<timestamp>` and automatically rolling back on copy failure; manual CLI recovery steps remain available in Advanced Mode.
 - **Offline-Mode Identity:** When `online-mode=false`, usernames are unauthenticated at the Minecraft protocol layer and differing casing yields distinct offline UUIDv3 entries.
@@ -122,6 +126,6 @@ See [`docs/SAFETY.md`](docs/SAFETY.md), [`SECURITY.md`](SECURITY.md), and [`docs
 
 ## Documentation Map
 
-- Product & Roadmap: [`docs/PRODUCT_CHARTER.md`](docs/PRODUCT_CHARTER.md) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) · [`docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md`](docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md)
+- Product & Roadmap: [`docs/PRODUCT_CHARTER.md`](docs/PRODUCT_CHARTER.md) · [`docs/PRODUCT_ROADMAP.md`](docs/PRODUCT_ROADMAP.md) · [`docs/FUTURE_ROADMAP.md`](docs/FUTURE_ROADMAP.md) · [`docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md`](docs/compatibility/SERVER_COMPATIBILITY_MATRIX.md)
 - Architecture & Safety: [`docs/architecture/SYSTEM_ARCHITECTURE.md`](docs/architecture/SYSTEM_ARCHITECTURE.md) · [`docs/architecture/SECURITY_MODEL.md`](docs/architecture/SECURITY_MODEL.md) · [`docs/REMOTE_ACCESS_ARCHITECTURE.md`](docs/REMOTE_ACCESS_ARCHITECTURE.md)
 - Development: [`docs/development/PROJECT_HANDOFF.md`](docs/development/PROJECT_HANDOFF.md) · [`docs/development/PYTHON_SKILL_MATRIX.md`](docs/development/PYTHON_SKILL_MATRIX.md) · [`CHANGELOG.md`](CHANGELOG.md)

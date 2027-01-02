@@ -1150,7 +1150,10 @@ class MainWindow(QMainWindow):
                 max_storage_gib=self._settings.backup_max_storage_gib,
             )
         if hasattr(self, "overview_page"):
-            self.overview_page.set_backup_mode(standalone=standalone)
+            self.overview_page.set_backup_mode(
+                standalone=standalone,
+                compression=self._settings.backup_compression,
+            )
 
     def _effective_backup_root(self) -> Path:
         inv = self._last_backup_inventory

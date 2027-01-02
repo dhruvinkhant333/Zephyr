@@ -290,6 +290,15 @@ def test_app_settings_standalone_backup_retention_defaults_and_validation(tmp_pa
     assert settings_mgr.current.backup_exclude_patterns == "logs,cache"
     assert "World Only" in window.backups_page.policy_section.badge.text()
     assert "5 GiB cap" in window.backups_page.policy_section.badge.text()
+    # In standalone / managed_process mode, Overview card reflects active backup format dynamically
+    window._active_profile = ServerProfile(
+        profile_id="managed-test",
+        name="Managed Test",
+        server_dir=str(tmp_path),
+        runner_mode="managed_process",
+    )
+    window._sync_backup_mode_ui()
+    assert window.overview_page.backup_kv._values["last"].text() == "Built-in .tar.gz archives"
     # Standalone copy reflects tar.gz archive format and retention count dynamically
     window.backups_page.set_backup_mode(standalone=True, retention_count=0)
     assert ".tar.gz" in window.backups_page.notice_banner.label.text()
@@ -304,11 +313,15 @@ def test_app_settings_standalone_backup_retention_defaults_and_validation(tmp_pa
     window.backups_page.set_advanced_mode(False)
     window.backups_page.set_backup_mode(standalone=False)
     assert window.backups_page.runs_card.isHidden() is False
-    # Switching back to reflink updates banner and service card copy
+    # Switching back to reflink updates banner, service card, and overview card copy
     window.backups_page.set_backup_mode(standalone=True, retention_count=3, compression="reflink")
     assert "cp -a --reflink=auto" in window.backups_page.notice_banner.label.text()
     assert "Keep latest 3 snapshot(s)" in window.backups_page.notice_banner.label.text()
     assert "cp -a --reflink=auto" in window.backups_page.service_kv._values["state"].text()
+    idx_reflink = window.backups_page.backup_compression_combo.findData("reflink")
+    window.backups_page.backup_compression_combo.setCurrentIndex(idx_reflink)
+    window.backups_page.save_policy_button.click()
+    assert window.overview_page.backup_kv._values["last"].text() == "Built-in reflink backups"
     window.close()
 
 
